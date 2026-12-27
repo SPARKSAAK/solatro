@@ -7,6 +7,8 @@ import {
   RefreshCw,
   Shield,
   Sparkles,
+  Volume2,
+  VolumeX,
   Zap,
 } from 'lucide-react';
 import { canPurchaseShopItem, getRoundTarget } from '../game/engine';
@@ -32,10 +34,14 @@ function ShopItemIcon({ id }: { id: ShopItemId }) {
 
 export function ShopView({
   state,
+  muted,
+  onToggleMute,
   onPurchase,
   onContinue,
 }: {
   state: GameState;
+  muted: boolean;
+  onToggleMute: () => void;
   onPurchase: (itemId: ShopItemId) => void;
   onContinue: () => void;
 }) {
@@ -52,7 +58,7 @@ export function ShopView({
             <p className="text-[12px] font-semibold tracking-[0.14em] text-[#E6B84C]">
               {state.shieldSavedThisRound
                 ? `SHIELD SAVED ROUND ${state.round}`
-                : `ROUND ${state.round} CLEARED`}
+                : `ROUND ${state.round}${state.maxRounds ? ` OF ${state.maxRounds}` : ''} CLEARED`}
             </p>
             <h1
               className="text-[28px] sm:text-[34px] font-extrabold text-[#FBF8F1] leading-tight mt-1 tracking-tight"
@@ -67,18 +73,31 @@ export function ShopView({
             </p>
           </div>
 
-          <div className="flex items-center gap-3 px-4 py-3 rounded-[12px] bg-[#101829] border border-[#E6B84C]/35 self-start sm:self-auto shrink-0">
-            <Sparkles className="w-5 h-5 text-[#E6B84C]" aria-hidden="true" />
-            <div>
-              <div className="text-[11px] text-[#9FB0CB] font-medium leading-none">
-                Excess Points
-              </div>
-              <div
-                className="text-[26px] font-extrabold text-[#E6B84C] leading-none mt-1 tabular-nums"
-                style={{ fontFamily: 'var(--font-display)' }}
-                data-testid="excess-points"
-              >
-                {state.excessPoints}
+          <div className="flex items-center gap-3 self-start sm:self-auto shrink-0">
+            <button
+              type="button"
+              onClick={onToggleMute}
+              aria-pressed={muted}
+              aria-label={muted ? 'Unmute sound effects' : 'Mute sound effects'}
+              title={muted ? 'Unmute sound' : 'Mute sound'}
+              className="w-10 h-10 rounded-[10px] flex items-center justify-center bg-[#101829] border border-[#24334F] text-[#B7C6DD] hover:text-[#FBF8F1] hover:border-[#3A4F78] transition-colors cursor-pointer"
+            >
+              {muted ? <VolumeX className="w-4 h-4" aria-hidden="true" /> : <Volume2 className="w-4 h-4" aria-hidden="true" />}
+            </button>
+
+            <div className="flex items-center gap-3 px-4 py-3 rounded-[12px] bg-[#101829] border border-[#E6B84C]/35">
+              <Sparkles className="w-5 h-5 text-[#E6B84C]" aria-hidden="true" />
+              <div>
+                <div className="text-[11px] text-[#9FB0CB] font-medium leading-none">
+                  Excess Points
+                </div>
+                <div
+                  className="text-[26px] font-extrabold text-[#E6B84C] leading-none mt-1 tabular-nums"
+                  style={{ fontFamily: 'var(--font-display)' }}
+                  data-testid="excess-points"
+                >
+                  {state.excessPoints}
+                </div>
               </div>
             </div>
           </div>

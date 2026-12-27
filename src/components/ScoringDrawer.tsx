@@ -110,6 +110,17 @@ export function ScoringDrawer({
                 straights (A-2-3-4-5) and wildcards always form your highest hand.
               </p>
             </div>
+
+            <div className="p-4 rounded-[10px] bg-[#101829] border border-[#24334F] sm:col-span-2">
+              <h4 className="font-semibold text-[#FBF8F1] mb-1.5">Room Modes &amp; Sabotage</h4>
+              <p>
+                Use <strong className="text-[#F2D27E]">Create Room</strong> to toggle{' '}
+                <strong>7-Round Match</strong> (win by clearing Round 7) or{' '}
+                <strong>Single-Deck 2-Player Duel</strong> (both players share one 54-card deck
+                each round vs Rival Bot or Local 2P). In Duel mode, spend Sabotage charges to add
+                +15 to your opponent&apos;s target or strip 1 discard.
+              </p>
+            </div>
           </section>
 
           {/* Shop Summary */}

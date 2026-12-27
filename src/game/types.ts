@@ -147,12 +147,80 @@ export const BASE_DISCARDS = 3;
 export const BASE_ROUND_TARGET = 25;
 export const TARGET_STEP = 25;
 export const POCKET_POINTS_AMOUNT = 25;
+export const SEVEN_ROUND_LIMIT = 7;
+export const SABOTAGE_TARGET_PENALTY = 15;
+export const SABOTAGE_DISCARD_PENALTY = 1;
 
 export type Inventory = Record<ShopItemId, boolean>;
 
-export type GamePhase = 'title' | 'playing' | 'shop' | 'gameover';
+export type GamePhase = 'title' | 'playing' | 'shop' | 'handoff' | 'gameover';
 
 export type SortMode = 'rank' | 'suit';
+
+export type MatchOutcome = 'bust' | 'victory' | 'duel_win' | 'duel_loss' | 'duel_draw';
+
+export type SabotageKind = 'target_tax' | 'discard_snatch';
+
+export type DuelOpponentType = 'bot' | 'local';
+
+export interface MatchConfig {
+  roomName: string;
+  roomCode: string;
+  sevenRoundMatch: boolean;
+  singleDeckDuel: boolean;
+  opponentType: DuelOpponentType;
+}
+
+export interface SabotageNotice {
+  id: number;
+  kind: SabotageKind;
+  sender: string;
+  target: string;
+  effectLabel: string;
+  detail: string;
+  /** True when aimed at the currently active human player. */
+  incoming: boolean;
+}
+
+export interface RoundScoreRecord {
+  round: number;
+  player1Score: number;
+  player2Score?: number;
+  target: number;
+  cleared: boolean;
+}
+
+export interface DuelPlayerState {
+  name: string;
+  isBot: boolean;
+  roundScore: number;
+  totalScore: number;
+  excessPoints: number;
+  inventory: Inventory;
+  extraCardActive: boolean;
+  extraDiscardActive: boolean;
+  extraHandActive: boolean;
+  doubleScoreArmed: boolean;
+  shieldSavedThisRound: boolean;
+  playsLeft: number;
+  discardsLeft: number;
+  hand: Card[];
+  bankedJoker: JokerCard | null;
+  selectedCardIds: string[];
+  includeBankedJoker: boolean;
+  lastPlayedHand: PlayedHandRecord | null;
+  bestHandPlayed: { label: string; points: number; strength: number } | null;
+  roundsCleared: number;
+  handsPlayedTotal: number;
+  jokersBankedTotal: number;
+  jokersDestroyedTotal: number;
+  sabotageCharges: number;
+  sabotagesSent: number;
+  sabotagesReceived: number;
+  pendingTargetPenalty: number;
+  pendingDiscardPenalty: number;
+  busted: boolean;
+}
 
 export interface TableEvent {
   id: number;
@@ -162,7 +230,8 @@ export interface TableEvent {
     | 'shield_saved'
     | 'round_cleared'
     | 'shop_purchase'
-    | 'bonus_activated';
+    | 'bonus_activated'
+    | 'sabotage_applied';
   title: string;
   detail: string;
 }
@@ -183,6 +252,20 @@ export interface GameState {
   roundScore: number;
   totalScore: number;
   excessPoints: number;
+
+  // Room & Match configuration
+  config: MatchConfig;
+  maxRounds: number | null;
+  outcome: MatchOutcome | null;
+  activePlayerIndex: 0 | 1;
+  players: [DuelPlayerState, DuelPlayerState] | null;
+  sabotageCharges: number;
+  sabotagesSent: number;
+  sabotagesReceived: number;
+  pendingSabotageTargetPenalty: number;
+  pendingSabotageDiscardPenalty: number;
+  lastSabotage: SabotageNotice | null;
+  roundHistory: RoundScoreRecord[];
 
   // Single-instance holdable inventory (max 1 per item type)
   inventory: Inventory;

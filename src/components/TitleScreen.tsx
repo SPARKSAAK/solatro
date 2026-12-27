@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { SlidersHorizontal, Volume2, VolumeX } from 'lucide-react';
 import { BestStats, Card } from '../game/types';
 import { PlayingCard } from './PlayingCard';
 
@@ -21,13 +22,19 @@ const FAN_TRANSFORMS = [
 export function TitleScreen({
   onStart,
   onOpenShowdown,
+  onOpenRoom,
   onOpenRules,
   bestStats,
+  muted,
+  onToggleMute,
 }: {
   onStart: () => void;
   onOpenShowdown: () => void;
+  onOpenRoom: () => void;
   onOpenRules: () => void;
   bestStats: BestStats;
+  muted: boolean;
+  onToggleMute: () => void;
 }) {
   const [fanned, setFanned] = useState(false);
 
@@ -39,7 +46,7 @@ export function TitleScreen({
         className="pointer-events-none absolute inset-4 sm:inset-7 rounded-[24px] border border-[#24334F]/55"
       />
 
-      {/* Quiet top bar: wordmark on left, best score inline on right */}
+      {/* Quiet top bar: wordmark on left, best score + mute toggle on right */}
       <div className="relative z-10 flex items-center justify-between max-w-5xl w-full mx-auto px-2">
         <div className="flex items-center gap-2.5">
           <svg viewBox="0 0 24 24" className="w-5 h-5 text-[#E6B84C]" aria-hidden="true">
@@ -54,13 +61,27 @@ export function TitleScreen({
           </span>
         </div>
 
-        {bestStats.bestRound > 0 && (
-          <div className="hidden sm:flex items-center gap-2.5 text-[13px] text-[#9FB0CB] tabular-nums">
-            <span>Best Round {bestStats.bestRound}</span>
-            <span aria-hidden="true" className="text-[#46597A]">·</span>
-            <span>Top Score {bestStats.bestTotalScore}</span>
-          </div>
-        )}
+        <div className="flex items-center gap-3">
+          {bestStats.bestRound > 0 && (
+            <div className="hidden sm:flex items-center gap-2.5 text-[13px] text-[#9FB0CB] tabular-nums">
+              <span>Best Round {bestStats.bestRound}</span>
+              <span aria-hidden="true" className="text-[#46597A]">·</span>
+              <span>Top Score {bestStats.bestTotalScore}</span>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={onToggleMute}
+            aria-pressed={muted}
+            aria-label={muted ? 'Unmute sound effects' : 'Mute sound effects'}
+            title={muted ? 'Unmute sound' : 'Mute sound'}
+            data-testid="title-mute-btn"
+            className="w-9 h-9 rounded-[9px] flex items-center justify-center bg-[#152036] border border-[#2A3B5B] text-[#B7C6DD] hover:text-[#FBF8F1] hover:border-[#3A4F78] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C]"
+          >
+            {muted ? <VolumeX className="w-4 h-4" aria-hidden="true" /> : <Volume2 className="w-4 h-4" aria-hidden="true" />}
+          </button>
+        </div>
       </div>
 
       {/* Interactive Centerpiece */}
@@ -112,7 +133,7 @@ export function TitleScreen({
           </h1>
           <div className="mt-3 flex items-center gap-3 text-[13px] text-[#9FB0CB] tracking-wide">
             <span className="h-px w-8 bg-[#E6B84C]/55" aria-hidden="true" />
-            <span>Solo &amp; 2–4 Player Poker Showdown</span>
+            <span>Solo · Duel · 2–4 Player Poker Showdown</span>
             <span className="h-px w-8 bg-[#E6B84C]/55" aria-hidden="true" />
           </div>
         </div>
@@ -139,6 +160,16 @@ export function TitleScreen({
 
           <button
             type="button"
+            data-testid="open-room-modal-btn"
+            onClick={onOpenRoom}
+            className="inline-flex items-center gap-2 px-6 py-3.5 rounded-[10px] bg-[#1A2843] border border-[#E6B84C]/45 text-[#F2D27E] font-semibold text-[14px] hover:bg-[#223457] hover:border-[#E6B84C]/70 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C]"
+          >
+            <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
+            <span>Create Room</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenRules}
             className="px-6 py-3.5 rounded-[10px] bg-[#152036] border border-[#2A3B5B] text-[#DCE4F0] font-semibold text-[14px] hover:bg-[#1C2A45] hover:border-[#3A4F78] transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C]"
           >
@@ -157,7 +188,7 @@ export function TitleScreen({
 
       {/* Flat borderless bottom control hint */}
       <footer className="relative z-10 text-center text-[12px] text-[#7D90B0] tracking-wide px-2">
-        54-card deck · 8-card hand · 3 plays &amp; 3 discards · Press Enter to start
+        54-card deck · 8-card hand · 7-Round Match, 2P Duel &amp; 2–4P Showdown · Press Enter to start
       </footer>
     </main>
   );
