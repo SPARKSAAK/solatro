@@ -137,6 +137,19 @@ export function ScoringDrawer({
               Only one instance of each item may be owned at a time. Purchased items are held in your Bonuses row until you activate them during a round (Shield persists passively until it breaks). Extra Card, Extra Discard, and Extra Hand last for one round only; Double Score toggles on/off for one played hand. Unspent Excess Points expire when the next round begins.
             </p>
           </section>
+
+          {/* Showdown Multiplayer Rules */}
+          <section className="p-4 rounded-[10px] bg-[#101829] border border-[#E6B84C]/30 text-[13px] leading-relaxed text-[#C6D2E4]">
+            <h3 className="text-[13px] font-semibold text-[#E6B84C] tracking-wide mb-1.5">
+              Solatro Showdown (2–4 Players &amp; Bots)
+            </h3>
+            <p>
+              Create or join a room with a 4-letter uppercase code and just a display name.
+              All players play simultaneously with face-up played hands and banked Jokers visible live.
+              Every 3rd round (3, 6, 9…) opens <strong>Boss Select</strong> where the lowest-scoring survivor picks a house twist.
+              During <strong>Shop</strong>, players draft 1 Sabotage token in descending score order (leader picks 1st) with an <strong>Anti-Dogpile Lock</strong> preventing any player from being targeted more than once per shop.
+            </p>
+          </section>
         </div>
       </div>
     </div>

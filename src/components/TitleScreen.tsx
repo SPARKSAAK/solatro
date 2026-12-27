@@ -20,10 +20,12 @@ const FAN_TRANSFORMS = [
 
 export function TitleScreen({
   onStart,
+  onOpenShowdown,
   onOpenRules,
   bestStats,
 }: {
   onStart: () => void;
+  onOpenShowdown: () => void;
   onOpenRules: () => void;
   bestStats: BestStats;
 }) {
@@ -110,20 +112,29 @@ export function TitleScreen({
           </h1>
           <div className="mt-3 flex items-center gap-3 text-[13px] text-[#9FB0CB] tracking-wide">
             <span className="h-px w-8 bg-[#E6B84C]/55" aria-hidden="true" />
-            <span>Single-Player Poker Solitaire</span>
+            <span>Solo &amp; 2–4 Player Poker Showdown</span>
             <span className="h-px w-8 bg-[#E6B84C]/55" aria-hidden="true" />
           </div>
         </div>
 
         {/* Primary & Secondary Actions */}
-        <div className="mt-9 flex flex-col sm:flex-row items-center gap-4">
+        <div className="mt-9 flex flex-col sm:flex-row flex-wrap justify-center items-center gap-3.5">
+          <button
+            type="button"
+            data-testid="open-showdown-btn"
+            onClick={onOpenShowdown}
+            className="px-8 py-3.5 rounded-[10px] bg-[#E6B84C] text-[#0B1221] font-bold text-[15px] tracking-[0.01em] shadow-[0_3px_0_#B88A26,0_12px_26px_-8px_rgba(230,184,76,0.45)] hover:bg-[#F0C764] active:translate-y-[1px] active:shadow-[0_2px_0_#B88A26] transition-all cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBF8F1] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0B1221]"
+          >
+            Showdown Multiplayer
+          </button>
+
           <button
             type="button"
             data-start="true"
             onClick={onStart}
-            className="px-9 py-3.5 rounded-[10px] bg-[#E6B84C] text-[#0B1221] font-bold text-[15px] tracking-[0.01em] shadow-[0_3px_0_#B88A26,0_12px_26px_-8px_rgba(230,184,76,0.45)] hover:bg-[#F0C764] active:translate-y-[1px] active:shadow-[0_2px_0_#B88A26] transition-all cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBF8F1] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0B1221]"
+            className="px-7 py-3.5 rounded-[10px] bg-[#1C2A45] border border-[#E6B84C]/45 text-[#FBF8F1] font-bold text-[14px] hover:bg-[#233456] hover:border-[#E6B84C] transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C]"
           >
-            Play Game
+            Play Solo
           </button>
 
           <button

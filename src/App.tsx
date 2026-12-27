@@ -5,9 +5,18 @@ import { GameOverModal } from './components/GameOverModal';
 import { CardBack, PlayingCard } from './components/PlayingCard';
 import { ScoringDrawer } from './components/ScoringDrawer';
 import { ShopView } from './components/ShopView';
+import { ShowdownArena } from './components/ShowdownArena';
+import { ShowdownEntry } from './components/ShowdownEntry';
 import { TableHUD } from './components/TableHUD';
 import { TitleScreen } from './components/TitleScreen';
 import { sound } from './game/audio';
+import { BotDifficulty, normalizeRoomCode } from './game/showdownTypes';
+import {
+  createLocalShowdownRoom,
+  createSupabaseShowdownRoom,
+  joinSupabaseShowdownRoom,
+  ShowdownSnapshot,
+} from './lib/showdownService';
 import {
   activateBonusItem,
   applyDiscard,
@@ -53,6 +62,18 @@ export default function App() {
   const [bestStats, setBestStats] = useState<BestStats>(() => loadBestStats());
   const [rulesOpen, setRulesOpen] = useState(false);
   const [muted, setMuted] = useState(false);
+
+  // Solatro Showdown multiplayer state
+  const [showdownView, setShowdownView] = useState<'none' | 'entry' | 'arena'>(() => {
+    if (typeof window === 'undefined') return 'none';
+    const roomParam = new URLSearchParams(window.location.search).get('room');
+    return roomParam ? 'entry' : 'none';
+  });
+  const [showdownInviteCode] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    return normalizeRoomCode(new URLSearchParams(window.location.search).get('room') ?? '');
+  });
+  const [showdownSnapshot, setShowdownSnapshot] = useState<ShowdownSnapshot | null>(null);
 
   // Visual animation state (transient, compositor-only)
   const [dealAnimIds, setDealAnimIds] = useState<Set<string>>(new Set());
@@ -167,7 +188,7 @@ export default function App() {
 
   // Enter / Space on Title screen starts the game
   useEffect(() => {
-    if (gameState.phase !== 'title' || rulesOpen) return;
+    if (gameState.phase !== 'title' || rulesOpen || showdownView !== 'none') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
@@ -176,7 +197,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [gameState.phase, rulesOpen, handleStartNewRun]);
+  }, [gameState.phase, rulesOpen, showdownView, handleStartNewRun]);
 
   // Save best stats when run ends
   useEffect(() => {
@@ -382,7 +403,7 @@ export default function App() {
 
   // Keyboard shortcuts during play: Enter plays selected hand, Escape clears selection
   useEffect(() => {
-    if (gameState.phase !== 'playing' || rulesOpen) return;
+    if (gameState.phase !== 'playing' || rulesOpen || showdownView !== 'none') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && selectedCount > 0) {
         setGameState((prev) => clearSelection(prev));
@@ -393,13 +414,87 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [gameState.phase, gameState.playsLeft, handlePlayHand, rulesOpen, selectedCount]);
+  }, [gameState.phase, gameState.playsLeft, handlePlayHand, rulesOpen, selectedCount, showdownView]);
+
+  if (showdownView === 'entry') {
+    return (
+      <>
+        <ShowdownEntry
+          initialRoomCode={showdownInviteCode}
+          onBack={() => {
+            setShowdownView('none');
+            if (window.location.search.includes('room=')) {
+              window.history.replaceState({}, '', window.location.pathname);
+            }
+          }}
+          onEnteredSupabase={async (
+            mode,
+            userId,
+            displayName,
+            roomCode,
+            initialBots = 0,
+            botDifficulty: BotDifficulty = 'balanced'
+          ) => {
+            const res =
+              mode === 'create'
+                ? await createSupabaseShowdownRoom(
+                    userId,
+                    displayName,
+                    1,
+                    initialBots,
+                    botDifficulty
+                  )
+                : await joinSupabaseShowdownRoom(userId, roomCode ?? '', displayName);
+            if (res.error || !res.snapshot) {
+              return res.error ?? 'Unable to enter room.';
+            }
+            setShowdownSnapshot(res.snapshot);
+            setShowdownView('arena');
+            return null;
+          }}
+          onStartLocalBots={(displayName, botCount, botDifficulty) => {
+            const localSnap = createLocalShowdownRoom(
+              displayName,
+              botCount,
+              1,
+              botDifficulty
+            );
+            setShowdownSnapshot(localSnap);
+            setShowdownView('arena');
+          }}
+        />
+        <ScoringDrawer open={rulesOpen} onClose={() => setRulesOpen(false)} />
+      </>
+    );
+  }
+
+  if (showdownView === 'arena' && showdownSnapshot) {
+    return (
+      <>
+        <ShowdownArena
+          initialSnapshot={showdownSnapshot}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          onOpenRules={() => setRulesOpen(true)}
+          onLeave={() => {
+            setShowdownSnapshot(null);
+            setShowdownView('none');
+            if (window.location.search.includes('room=')) {
+              window.history.replaceState({}, '', window.location.pathname);
+            }
+          }}
+        />
+        <ScoringDrawer open={rulesOpen} onClose={() => setRulesOpen(false)} />
+      </>
+    );
+  }
 
   if (gameState.phase === 'title') {
     return (
       <>
         <TitleScreen
           onStart={() => handleStartNewRun()}
+          onOpenShowdown={() => setShowdownView('entry')}
           onOpenRules={() => setRulesOpen(true)}
           bestStats={bestStats}
         />
