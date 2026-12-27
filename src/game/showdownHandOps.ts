@@ -94,6 +94,12 @@ export function drawShowdownCards(
   };
 }
 
+let toastSeq = 0;
+function nextToastId(): number {
+  toastSeq += 1;
+  return Date.now() * 1000 + (toastSeq % 1000);
+}
+
 export function dealFreshShowdownHand(
   inputPlayer: ShowdownPlayer,
   round: number,
@@ -107,6 +113,7 @@ export function dealFreshShowdownHand(
     playerId: inputPlayer.id,
     roomId: inputPlayer.roomId,
     userId: inputPlayer.userId,
+    round,
     deck,
     hand: [],
     discardPile: [],
@@ -320,7 +327,7 @@ export function applyShowdownActivateBonus(
       drawnCardIds: [],
       jokerEvents: [],
       toast: {
-        id: Date.now(),
+        id: nextToastId(),
         kind: 'bonus_activated',
         title: nextArmed ? 'Double Score armed' : 'Double Score disarmed',
         detail: nextArmed ? 'Your next hand scores 2× points.' : 'Saved for later.',
@@ -347,7 +354,7 @@ export function applyShowdownActivateBonus(
     return {
       ...drawRes,
       toast: {
-        id: Date.now(),
+        id: nextToastId(),
         kind: 'bonus_activated',
         title: 'Extra Card activated',
         detail: '+1 hand size for the rest of this round.',
@@ -364,7 +371,7 @@ export function applyShowdownActivateBonus(
       drawnCardIds: [],
       jokerEvents: [],
       toast: {
-        id: Date.now(),
+        id: nextToastId(),
         kind: 'bonus_activated',
         title: 'Extra Discard activated',
         detail: '+1 discard added for this round.',
@@ -381,7 +388,7 @@ export function applyShowdownActivateBonus(
       drawnCardIds: [],
       jokerEvents: [],
       toast: {
-        id: Date.now(),
+        id: nextToastId(),
         kind: 'bonus_activated',
         title: 'Extra Hand activated',
         detail: '+1 play added for this round.',
@@ -398,7 +405,7 @@ export function applyShowdownActivateBonus(
     drawnCardIds: [],
     jokerEvents: [],
     toast: {
-      id: Date.now(),
+      id: nextToastId(),
       kind: 'bonus_activated',
       title: 'Pocket Points activated',
       detail: `+${POCKET_POINTS_AMOUNT} points added to your score.`,

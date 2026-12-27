@@ -27,10 +27,12 @@ import {
   BOT_ROSTER,
   BotDifficulty,
   BossModifierId,
+  formatShopItemShort,
   generateRoomCode,
   MAX_SHOWDOWN_PLAYERS,
   MIN_SHOWDOWN_PLAYERS,
   normalizeRoomCode,
+  SABOTAGE_TOKEN_MAP,
   SabotagePickToken,
   ShowdownBackendMode,
   ShowdownEvent,
@@ -69,6 +71,10 @@ function mapRoomRow(row: Record<string, unknown>): ShowdownRoom {
       maxPlayers: Number(settingsRaw.maxPlayers ?? MAX_SHOWDOWN_PLAYERS),
       startingRound: Number(settingsRaw.startingRound ?? 1),
       botSpeedMs: Number(settingsRaw.botSpeedMs ?? 850),
+      maxRounds:
+        settingsRaw.maxRounds === null || settingsRaw.maxRounds === undefined
+          ? null
+          : Number(settingsRaw.maxRounds),
     },
     createdAt: String(row.created_at ?? new Date().toISOString()),
     updatedAt: String(row.updated_at ?? new Date().toISOString()),
@@ -130,6 +136,7 @@ function mapPrivateHandRow(row: Record<string, unknown>): ShowdownPrivateHand {
     playerId: String(row.player_id),
     roomId: String(row.room_id),
     userId: (row.user_id as string | null) ?? null,
+    round: Number(row.round ?? 0),
     deck: Array.isArray(row.deck) ? (row.deck as Card[]) : [],
     hand: Array.isArray(row.hand) ? (row.hand as Card[]) : [],
     discardPile: Array.isArray(row.discard_pile) ? (row.discard_pile as Card[]) : [],
@@ -374,6 +381,7 @@ export function createLocalShowdownRoom(
       maxPlayers: MAX_SHOWDOWN_PLAYERS,
       startingRound,
       botSpeedMs: 850,
+      maxRounds: null,
     },
     createdAt: now,
     updatedAt: now,
@@ -418,6 +426,7 @@ export async function createSupabaseShowdownRoom(
           maxPlayers: MAX_SHOWDOWN_PLAYERS,
           startingRound,
           botSpeedMs: 850,
+          maxRounds: null,
         },
       })
       .select()
@@ -741,6 +750,25 @@ export async function updateStartingRoundSetting(
   return { ...snapshot, room: updatedRoom };
 }
 
+export async function updateMaxRoundsSetting(
+  snapshot: ShowdownSnapshot,
+  maxRounds: number | null
+): Promise<ShowdownSnapshot> {
+  const updatedRoom: ShowdownRoom = {
+    ...snapshot.room,
+    settings: { ...snapshot.room.settings, maxRounds },
+  };
+  if (snapshot.mode === 'supabase') {
+    const supabase = getSupabaseClient()!;
+    const { error } = await supabase
+      .from('showdown_rooms')
+      .update({ settings: updatedRoom.settings })
+      .eq('id', snapshot.room.id);
+    if (error) return snapshot;
+  }
+  return { ...snapshot, room: updatedRoom };
+}
+
 // ---------- Match Flow Transitions ----------
 
 async function persistRoomAndPlayers(
@@ -752,7 +780,7 @@ async function persistRoomAndPlayers(
   if (snapshot.mode !== 'supabase') return;
   const supabase = getSupabaseClient()!;
 
-  await supabase
+  const { error: roomErr } = await supabase
     .from('showdown_rooms')
     .update({
       phase: room.phase,
@@ -767,6 +795,9 @@ async function persistRoomAndPlayers(
       winner_player_id: room.winnerPlayerId,
     })
     .eq('id', room.id);
+  if (roomErr) {
+    throw new Error(roomErr.message);
+  }
 
   await Promise.all(
     players.map((p) =>
@@ -775,17 +806,21 @@ async function persistRoomAndPlayers(
   );
 
   if (handsToUpsert.length > 0) {
-    await supabase.from('showdown_private_hands').upsert(
+    const { error: handErr } = await supabase.from('showdown_private_hands').upsert(
       handsToUpsert.map((h) => ({
         player_id: h.playerId,
         room_id: h.roomId,
         user_id: h.userId,
+        round: h.round,
         deck: h.deck,
         hand: h.hand,
         discard_pile: h.discardPile,
       })),
       { onConflict: 'player_id' }
     );
+    if (handErr) {
+      throw new Error(handErr.message);
+    }
   }
 }
 
@@ -999,6 +1034,7 @@ export async function selectBossModifier(
           player_id: h.playerId,
           room_id: h.roomId,
           user_id: h.userId,
+          round: h.round,
           deck: h.deck,
           hand: h.hand,
           discard_pile: h.discardPile,
@@ -1024,7 +1060,8 @@ export async function selectBossModifier(
 }
 
 /**
- * Ensures a human Supabase guest has a freshly dealt hand when entering a new PLAYING round.
+ * Ensures a human Supabase guest has a freshly dealt hand for the current PLAYING round.
+ * Compares privateHand.round against room.round so stale leftover cards are never reused.
  */
 export async function ensureOwnHandForCurrentRound(
   snapshot: ShowdownSnapshot,
@@ -1035,13 +1072,14 @@ export async function ensureOwnHandForCurrentRound(
   if (snapshot.room.phase !== 'PLAYING') return snapshot;
 
   const myHand = snapshot.myPrivateHand;
-  const needsDeal =
-    !myHand ||
-    (myHand.hand.length === 0 &&
-      me.playedHandsThisRound.length === 0 &&
-      me.roundScore === 0);
+  const wrongRound = !myHand || myHand.round !== snapshot.room.round;
+  const emptyStart =
+    myHand !== null &&
+    myHand.hand.length === 0 &&
+    me.playedHandsThisRound.length === 0 &&
+    me.roundScore === 0;
 
-  if (!needsDeal) return snapshot;
+  if (!wrongRound && !emptyStart) return snapshot;
 
   const deal = dealFreshShowdownHand(
     me,
@@ -1059,6 +1097,7 @@ export async function ensureOwnHandForCurrentRound(
         player_id: deal.privateHand.playerId,
         room_id: deal.privateHand.roomId,
         user_id: deal.privateHand.userId,
+        round: deal.privateHand.round,
         deck: deal.privateHand.deck,
         hand: deal.privateHand.hand,
         discard_pile: deal.privateHand.discardPile,
@@ -1074,7 +1113,148 @@ export async function ensureOwnHandForCurrentRound(
   };
 }
 
+/**
+ * Ensures host-controlled bots have freshly dealt hands for the current PLAYING round
+ * (important when a non-host human picked the Boss modifier).
+ */
+export async function ensureBotHandsForCurrentRound(
+  snapshot: ShowdownSnapshot,
+  sortMode: SortMode = 'rank'
+): Promise<ShowdownSnapshot> {
+  const me = snapshot.players.find((p) => p.id === snapshot.myPlayerId);
+  if (snapshot.mode === 'supabase' && !me?.isHost) return snapshot;
+  if (snapshot.room.phase !== 'PLAYING') return snapshot;
+
+  const botsToDeal = snapshot.players.filter((p) => {
+    if (!p.isBot || p.status !== 'active' || p.roundDone) return false;
+    const priv = snapshot.botPrivateHands[p.id];
+    const wrongRound = !priv || priv.round !== snapshot.room.round;
+    const emptyStart =
+      priv !== undefined &&
+      priv.hand.length === 0 &&
+      p.playedHandsThisRound.length === 0 &&
+      p.roundScore === 0;
+    return wrongRound || emptyStart;
+  });
+
+  if (botsToDeal.length === 0) return snapshot;
+
+  const dealMap = new Map<string, { player: ShowdownPlayer; privateHand: ShowdownPrivateHand }>();
+  const newBotHands = { ...snapshot.botPrivateHands };
+  const handsToUpsert: ShowdownPrivateHand[] = [];
+  const updatedBots: ShowdownPlayer[] = [];
+
+  for (const bot of botsToDeal) {
+    const deal = dealFreshShowdownHand(
+      bot,
+      snapshot.room.round,
+      snapshot.room.activeBossId,
+      sortMode
+    );
+    dealMap.set(bot.id, deal);
+    newBotHands[bot.id] = deal.privateHand;
+    handsToUpsert.push(deal.privateHand);
+    updatedBots.push(deal.player);
+  }
+
+  const nextPlayers = snapshot.players.map((p) => dealMap.get(p.id)?.player ?? p);
+
+  if (snapshot.mode === 'supabase') {
+    const supabase = getSupabaseClient()!;
+    await Promise.all(
+      updatedBots.map((p) =>
+        supabase.from('showdown_players').update(playerToDbPatch(p)).eq('id', p.id)
+      )
+    );
+    await supabase.from('showdown_private_hands').upsert(
+      handsToUpsert.map((h) => ({
+        player_id: h.playerId,
+        room_id: h.roomId,
+        user_id: h.userId,
+        round: h.round,
+        deck: h.deck,
+        hand: h.hand,
+        discard_pile: h.discardPile,
+      })),
+      { onConflict: 'player_id' }
+    );
+  }
+
+  return {
+    ...snapshot,
+    players: nextPlayers,
+    botPrivateHands: newBotHands,
+  };
+}
+
 // ---------- In-Round Player & Bot Actions ----------
+
+/**
+ * Host-authoritative transition out of PLAYING once every active player has finished.
+ */
+export async function maybeAdvanceAfterPlaying(
+  snapshot: ShowdownSnapshot
+): Promise<ShowdownSnapshot> {
+  if (snapshot.room.phase !== 'PLAYING') return snapshot;
+  if (!allActivePlayersDone(snapshot.players)) return snapshot;
+
+  const me = snapshot.players.find((p) => p.id === snapshot.myPlayerId);
+  const canAdvance = snapshot.mode === 'local' || Boolean(me?.isHost);
+  if (!canAdvance) return snapshot;
+
+  const transition = resolveAfterPlayingPhase(snapshot.room, snapshot.players);
+  const nextRoom = transition.room;
+  const finalPlayers = transition.players;
+  let events = snapshot.events;
+
+  if (snapshot.mode === 'supabase') {
+    const supabase = getSupabaseClient()!;
+    const { error: roomErr } = await supabase
+      .from('showdown_rooms')
+      .update({
+        phase: nextRoom.phase,
+        shop_draft_order: nextRoom.shopDraftOrder,
+        shop_draft_index: nextRoom.shopDraftIndex,
+        shop_draft_complete: nextRoom.shopDraftComplete,
+        winner_player_id: nextRoom.winnerPlayerId,
+      })
+      .eq('id', nextRoom.id);
+    if (roomErr) return snapshot;
+
+    if (nextRoom.phase === 'SHOP') {
+      await Promise.all(
+        finalPlayers.map((p) =>
+          supabase
+            .from('showdown_players')
+            .update({
+              sabotage_targeted_count_this_shop: 0,
+              sabotage_targeted_by_name: null,
+              sabotage_picked_this_shop: false,
+              shop_ready: p.status !== 'active',
+            })
+            .eq('id', p.id)
+        )
+      );
+    }
+  }
+
+  if (nextRoom.phase === 'GAME_OVER') {
+    const winner = finalPlayers.find((p) => p.id === nextRoom.winnerPlayerId);
+    events = await logEvent(
+      { ...snapshot, room: nextRoom, players: finalPlayers, events },
+      'game_over',
+      winner?.id ?? null,
+      { winner_name: winner?.displayName ?? 'Draw' }
+    );
+  }
+
+  return {
+    ...snapshot,
+    room: nextRoom,
+    players: finalPlayers,
+    events,
+  };
+}
 
 async function persistPlayerActionAndMaybeAdvance(
   snapshot: ShowdownSnapshot,
@@ -1101,6 +1281,7 @@ async function persistPlayerActionAndMaybeAdvance(
           player_id: updatedHand.playerId,
           room_id: updatedHand.roomId,
           user_id: updatedHand.userId,
+          round: updatedHand.round,
           deck: updatedHand.deck,
           hand: updatedHand.hand,
           discard_pile: updatedHand.discardPile,
@@ -1115,64 +1296,13 @@ async function persistPlayerActionAndMaybeAdvance(
     events = await logEvent(snapshot, eventType, updatedPlayer.id, eventPayload ?? {});
   }
 
-  // Check if all active players have finished PLAYING -> advance room!
-  let nextRoom = snapshot.room;
-  let finalPlayers = nextPlayers;
-  const me = nextPlayers.find((p) => p.id === snapshot.myPlayerId);
-  const canAdvance = snapshot.mode === 'local' || Boolean(me?.isHost) || allActivePlayersDone(nextPlayers);
-
-  if (snapshot.room.phase === 'PLAYING' && canAdvance && allActivePlayersDone(nextPlayers)) {
-    const transition = resolveAfterPlayingPhase(snapshot.room, nextPlayers);
-    nextRoom = transition.room;
-    finalPlayers = transition.players;
-    if (snapshot.mode === 'supabase') {
-      const supabase = getSupabaseClient()!;
-      await supabase
-        .from('showdown_rooms')
-        .update({
-          phase: nextRoom.phase,
-          shop_draft_order: nextRoom.shopDraftOrder,
-          shop_draft_index: nextRoom.shopDraftIndex,
-          shop_draft_complete: nextRoom.shopDraftComplete,
-          winner_player_id: nextRoom.winnerPlayerId,
-        })
-        .eq('id', nextRoom.id);
-
-      if (nextRoom.phase === 'SHOP') {
-        await Promise.all(
-          finalPlayers.map((p) =>
-            supabase
-              .from('showdown_players')
-              .update({
-                sabotage_targeted_count_this_shop: 0,
-                sabotage_targeted_by_name: null,
-                sabotage_picked_this_shop: false,
-                shop_ready: p.status !== 'active',
-              })
-              .eq('id', p.id)
-          )
-        );
-      }
-    }
-    if (nextRoom.phase === 'GAME_OVER') {
-      const winner = finalPlayers.find((p) => p.id === nextRoom.winnerPlayerId);
-      events = await logEvent(
-        { ...snapshot, room: nextRoom, players: finalPlayers, events },
-        'game_over',
-        winner?.id ?? null,
-        { winner_name: winner?.displayName ?? 'Draw' }
-      );
-    }
-  }
-
-  return {
+  return maybeAdvanceAfterPlaying({
     ...snapshot,
-    room: nextRoom,
-    players: finalPlayers,
+    players: nextPlayers,
     myPrivateHand: nextMyHand,
     botPrivateHands: nextBotHands,
     events,
-  };
+  });
 }
 
 export async function performPlayerPlayHand(
@@ -1350,13 +1480,14 @@ export async function purchaseShowdownShopItem(
 
   if (snapshot.mode === 'supabase') {
     const supabase = getSupabaseClient()!;
-    await supabase
+    const { error } = await supabase
       .from('showdown_players')
       .update({
         excess_points: updatedPlayer.excessPoints,
         inventory: updatedPlayer.inventory,
       })
       .eq('id', playerId);
+    if (error) return snapshot;
   }
 
   const events = await logEvent(snapshot, 'shop_bought', playerId, {
@@ -1454,12 +1585,16 @@ export async function markShopReady(
   );
   if (snapshot.mode === 'supabase') {
     const supabase = getSupabaseClient()!;
-    await supabase.from('showdown_players').update({ shop_ready: ready }).eq('id', playerId);
+    const { error } = await supabase
+      .from('showdown_players')
+      .update({ shop_ready: ready })
+      .eq('id', playerId);
+    if (error) return snapshot;
   }
   return maybeAdvanceFromShop({ ...snapshot, players: nextPlayers });
 }
 
-async function maybeAdvanceFromShop(
+export async function maybeAdvanceFromShop(
   snapshot: ShowdownSnapshot,
   sortMode: SortMode = 'rank'
 ): Promise<ShowdownSnapshot> {
@@ -1540,63 +1675,70 @@ export async function executeOneBotStep(
   if (room.phase === 'PLAYING') {
     const bot = players.find((p) => p.isBot && p.status === 'active' && !p.roundDone);
     if (!bot) return null;
-    const priv = snapshot.botPrivateHands[bot.id];
+    let workingSnapshot = snapshot;
+    let activeBot = bot;
+    let priv = workingSnapshot.botPrivateHands[bot.id];
+    if (!priv || priv.round !== room.round) {
+      workingSnapshot = await ensureBotHandsForCurrentRound(workingSnapshot);
+      activeBot = workingSnapshot.players.find((p) => p.id === bot.id) ?? bot;
+      priv = workingSnapshot.botPrivateHands[bot.id];
+    }
     if (!priv) return null;
 
     const decision = chooseBotAction(
-      bot,
+      activeBot,
       priv,
       room.round,
       room.activeBossId,
-      bot.botDifficulty
+      activeBot.botDifficulty
     );
 
     if (decision.type === 'activate_bonus') {
-      const res = await performPlayerActivateBonus(snapshot, bot.id, decision.itemId);
+      const res = await performPlayerActivateBonus(workingSnapshot, activeBot.id, decision.itemId);
       if (res) {
         return {
           snapshot: res.snapshot,
-          description: `${bot.displayName} activated ${decision.itemId}`,
+          description: `${activeBot.displayName} activated ${formatShopItemShort(decision.itemId)}`,
         };
       }
     }
 
     if (decision.type === 'discard') {
-      const res = await performPlayerDiscard(snapshot, bot.id, decision.cardIds);
+      const res = await performPlayerDiscard(workingSnapshot, activeBot.id, decision.cardIds);
       if (res) {
         return {
           snapshot: res.snapshot,
-          description: `${bot.displayName} discarded ${decision.cardIds.length}`,
+          description: `${activeBot.displayName} discarded ${decision.cardIds.length}`,
         };
       }
     }
 
     if (decision.type === 'play') {
-      let working = snapshot;
-      if (decision.armDouble && bot.inventory.double_score && !bot.doubleScoreArmed) {
-        const armed = await performPlayerActivateBonus(working, bot.id, 'double_score');
+      let working = workingSnapshot;
+      if (decision.armDouble && activeBot.inventory.double_score && !activeBot.doubleScoreArmed) {
+        const armed = await performPlayerActivateBonus(working, activeBot.id, 'double_score');
         if (armed) working = armed.snapshot;
       }
       const res = await performPlayerPlayHand(
         working,
-        bot.id,
+        activeBot.id,
         decision.cardIds,
         decision.includeJoker
       );
       if (res) {
         return {
           snapshot: res.snapshot,
-          description: `${bot.displayName} played ${res.playedHand.label} (+${res.playedHand.points})`,
+          description: `${activeBot.displayName} played ${res.playedHand.label} (+${res.playedHand.points})`,
         };
       }
     }
 
     // Fallback: finish early if target met
-    const fallback = await performPlayerFinishRoundEarly(snapshot, bot.id);
-    if (fallback !== snapshot) {
+    const fallback = await performPlayerFinishRoundEarly(workingSnapshot, activeBot.id);
+    if (fallback !== workingSnapshot) {
       return {
         snapshot: fallback,
-        description: `${bot.displayName} banked round score`,
+        description: `${activeBot.displayName} banked round score`,
       };
     }
     return null;
@@ -1619,12 +1761,16 @@ export async function executeOneBotStep(
           pick.tokenId,
           pick.targetPlayerId
         );
+        const tokLabel =
+          pick.tokenId === 'skip'
+            ? null
+            : SABOTAGE_TOKEN_MAP[pick.tokenId]?.name ?? pick.tokenId;
         return {
           snapshot: res.snapshot,
           description:
             pick.tokenId === 'skip'
               ? `${turnPlayer.displayName} passed sabotage draft`
-              : `${turnPlayer.displayName} drafted ${pick.tokenId}`,
+              : `${turnPlayer.displayName} drafted ${tokLabel}`,
         };
       }
       return null;
@@ -1704,6 +1850,14 @@ export async function rematchShowdownRoom(
     shopDraftComplete: false,
     winnerPlayerId: null,
   };
+
+  if (snapshot.mode === 'supabase') {
+    const supabase = getSupabaseClient()!;
+    await Promise.all([
+      supabase.from('showdown_sabotage_drafts').delete().eq('room_id', room.id),
+      supabase.from('showdown_private_hands').delete().eq('room_id', room.id),
+    ]);
+  }
 
   await persistRoomAndPlayers(snapshot, room, resetPlayers, []);
   const events = await logEvent(snapshot, 'rematch_lobby', snapshot.myPlayerId, {});

@@ -320,7 +320,7 @@ export function scoreShowdownHand(
   }
 
   if (bossId === 'double_step') {
-    pts = Math.max(5, pts - 5);
+    pts = pts > 0 ? Math.max(5, pts - 5) : 0;
     modifiersApplied.push('House Rake (−5)');
   }
 
@@ -431,8 +431,12 @@ export function resolveAfterPlayingPhase(
   players: ShowdownPlayer[]
 ): { room: ShowdownRoom; players: ShowdownPlayer[]; nextPhase: ShowdownPhase } {
   const survivors = players.filter((p) => p.status === 'active');
+  const reachedMaxRounds =
+    typeof room.settings.maxRounds === 'number' &&
+    room.settings.maxRounds > 0 &&
+    room.round >= room.settings.maxRounds;
 
-  if (survivors.length <= 1) {
+  if (survivors.length <= 1 || reachedMaxRounds) {
     const standings = computeFinalStandings(players);
     return {
       nextPhase: 'GAME_OVER',

@@ -169,6 +169,7 @@ export interface ShowdownRoomSettings {
   maxPlayers: number;
   startingRound: number;
   botSpeedMs: number;
+  maxRounds?: number | null;
 }
 
 export interface ShowdownRoom {
@@ -235,6 +236,7 @@ export interface ShowdownPrivateHand {
   playerId: string;
   roomId: string;
   userId: string | null;
+  round: number;
   deck: Card[];
   hand: Card[];
   discardPile: Card[];

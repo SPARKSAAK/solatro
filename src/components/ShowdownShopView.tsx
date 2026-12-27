@@ -102,31 +102,31 @@ export function ShowdownShopView({
   };
 
   return (
-    <main className="min-h-screen w-full solatro-table-surface solatro-felt-grain flex flex-col items-center justify-center px-4 py-6 sm:py-8">
-      <div className="w-full max-w-5xl space-y-5 animate-modal-rise">
+    <main className="min-h-screen w-full solatro-table-surface solatro-felt-grain flex flex-col items-center justify-center px-4 py-4">
+      <div className="w-full max-w-5xl space-y-3.5 animate-modal-rise">
         {/* Top Header */}
-        <div className="rounded-[18px] bg-[#152036] border border-[#263756] p-5 sm:p-6 shadow-[0_20px_50px_-14px_rgba(0,0,0,0.75)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="rounded-[16px] bg-[#152036] border border-[#263756] px-5 py-3.5 sm:px-6 sm:py-4 shadow-[0_20px_50px_-14px_rgba(0,0,0,0.75)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <p className="text-[12px] font-semibold tracking-[0.14em] text-[#E6B84C]">
+            <p className="text-[11px] font-semibold tracking-[0.14em] text-[#E6B84C]">
               ROUND {room.round} COMPLETE · SHOP PHASE
             </p>
             <h1
-              className="text-[26px] sm:text-[32px] font-extrabold text-[#FBF8F1] leading-tight mt-1"
+              className="text-[24px] sm:text-[28px] font-extrabold text-[#FBF8F1] leading-tight mt-0.5"
               style={{ fontFamily: 'var(--font-display)' }}
             >
               Sabotage Draft &amp; Bonus Shoppe
             </h1>
-            <p className="text-[13px] text-[#9FB0CB] mt-1">
+            <p className="text-[12px] text-[#9FB0CB] mt-0.5">
               Descending score draft order (leader picks 1st). Anti-dogpile lock limits each player to 1 sabotage per shop.
             </p>
           </div>
 
-          <div className="flex items-center gap-3 px-4 py-2.5 rounded-[12px] bg-[#101829] border border-[#E6B84C]/35 shrink-0 self-start sm:self-auto">
+          <div className="flex items-center gap-3 px-4 py-2 rounded-[11px] bg-[#101829] border border-[#E6B84C]/35 shrink-0 self-start sm:self-auto">
             <Sparkles className="w-5 h-5 text-[#E6B84C]" aria-hidden="true" />
             <div>
               <div className="text-[11px] text-[#9FB0CB] leading-none">Your Excess Pts</div>
               <div
-                className="text-[24px] font-extrabold text-[#E6B84C] leading-none mt-1 tabular-nums"
+                className="text-[22px] font-extrabold text-[#E6B84C] leading-none mt-1 tabular-nums"
                 style={{ fontFamily: 'var(--font-display)' }}
                 data-testid="showdown-excess-points"
               >
@@ -140,7 +140,7 @@ export function ShowdownShopView({
         <section
           aria-label="Sabotage token draft"
           data-testid="sabotage-draft-panel"
-          className="rounded-[18px] bg-[#152036] border border-[#32466B] p-5 sm:p-6 shadow-[0_18px_40px_-14px_rgba(0,0,0,0.7)]"
+          className="rounded-[16px] bg-[#152036] border border-[#32466B] px-5 py-4 shadow-[0_18px_40px_-14px_rgba(0,0,0,0.7)]"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[#24334F]">
             <div className="flex items-center gap-2">
@@ -327,26 +327,29 @@ export function ShowdownShopView({
           <div className="mt-4 pt-3 border-t border-[#22324D] flex flex-wrap gap-2">
             {players
               .filter((p) => p.status === 'active')
-              .map((p) =>
-                p.pendingSabotages.length > 0 ? (
+              .map((p) => {
+                if (p.pendingSabotages.length === 0) return null;
+                const latest = p.pendingSabotages[p.pendingSabotages.length - 1];
+                const tok = SABOTAGE_TOKENS.find((t) => t.id === latest.tokenId);
+                return (
                   <span
                     key={`pending-${p.id}`}
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#2E1A1E] border border-[#C85A53]/50 text-[11px] text-[#F5B7B1]"
                   >
                     <Lock className="w-3 h-3" aria-hidden="true" />
-                    <strong>{p.displayName}</strong> locked (targeted by {p.sabotageTargetedByName ?? 'rival'})
+                    <strong>{p.displayName}</strong> locked · {tok?.name ?? 'Sabotage'} by {p.sabotageTargetedByName ?? latest.fromName}
                   </span>
-                ) : null
-              )}
+                );
+              })}
           </div>
         </section>
 
         {/* Personal Bonus Shoppe */}
         {me && me.status === 'active' && (
-          <section className="rounded-[18px] bg-[#152036] border border-[#263756] p-5 sm:p-6 shadow-[0_18px_40px_-14px_rgba(0,0,0,0.7)]">
-            <div className="flex items-center justify-between gap-3 pb-4 border-b border-[#24334F]">
+          <section className="rounded-[16px] bg-[#152036] border border-[#263756] px-5 py-3.5 shadow-[0_18px_40px_-14px_rgba(0,0,0,0.7)]">
+            <div className="flex items-center justify-between gap-3 pb-2.5 border-b border-[#24334F]">
               <h2
-                className="text-[17px] font-bold text-[#FBF8F1]"
+                className="text-[16px] font-bold text-[#FBF8F1]"
                 style={{ fontFamily: 'var(--font-display)' }}
               >
                 Your Bonus Shoppe
@@ -358,7 +361,7 @@ export function ShowdownShopView({
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mt-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 mt-3">
               {SHOP_ITEMS.map((item) => {
                 const owned = me.inventory[item.id];
                 const affordable = !owned && me.excessPoints >= item.cost;

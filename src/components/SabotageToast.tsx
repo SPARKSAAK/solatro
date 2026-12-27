@@ -7,9 +7,11 @@ const AUTO_DISMISS_MS = 3800;
 export function SabotageToast({
   notice,
   onDismiss,
+  placement = 'top-center',
 }: {
   notice: SabotageNotice | null;
   onDismiss: () => void;
+  placement?: 'top-center' | 'bottom-right';
 }) {
   const [paused, setPaused] = useState(false);
 
@@ -26,6 +28,10 @@ export function SabotageToast({
   if (!notice) return null;
 
   const incoming = notice.incoming;
+  const posClass =
+    placement === 'bottom-right'
+      ? 'fixed bottom-4 right-4 z-50 w-[min(92vw,390px)] animate-modal-rise'
+      : 'fixed top-4 left-1/2 z-50 w-[min(92vw,420px)] animate-sabotage-banner';
 
   return (
     <div
@@ -37,7 +43,7 @@ export function SabotageToast({
       onMouseLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)}
       onBlur={() => setPaused(false)}
-      className={`fixed top-4 left-1/2 z-50 w-[min(92vw,420px)] overflow-hidden rounded-[13px] border shadow-[0_18px_46px_-10px_rgba(0,0,0,0.85)] animate-sabotage-banner ${
+      className={`${posClass} overflow-hidden rounded-[13px] border shadow-[0_18px_46px_-10px_rgba(0,0,0,0.85)] ${
         incoming
           ? 'bg-gradient-to-r from-[#36161B] via-[#261420] to-[#1A1629] border-[#E05A5A]/75'
           : 'bg-gradient-to-r from-[#2D2016] via-[#1D2436] to-[#152036] border-[#E6B84C]/70'

@@ -9,12 +9,18 @@ import {
   Sparkles,
   Volume2,
   VolumeX,
+  X,
   Zap,
 } from 'lucide-react';
 import { sound } from '../game/audio';
 import { sortHand } from '../game/engine';
 import { evaluatePokerHand } from '../game/poker';
-import { getEffectiveRoundParams, scoreShowdownHand } from '../game/showdownRules';
+import {
+  allActivePlayersDone,
+  allActivePlayersShopReady,
+  getEffectiveRoundParams,
+  scoreShowdownHand,
+} from '../game/showdownRules';
 import {
   BOSS_MODIFIER_MAP,
   BossModifierId,
@@ -27,16 +33,21 @@ import {
   Card,
   formatWildAssignment,
   MAX_SELECTED_CARDS,
+  SabotageNotice,
   SHOP_ITEMS,
   ShopItemId,
   SortMode,
+  TableEvent,
 } from '../game/types';
 import {
   addBotPlayer,
+  ensureBotHandsForCurrentRound,
   ensureOwnHandForCurrentRound,
   executeOneBotStep,
   fetchSupabaseRoomSnapshot,
   markShopReady,
+  maybeAdvanceAfterPlaying,
+  maybeAdvanceFromShop,
   performPlayerActivateBonus,
   performPlayerDiscard,
   performPlayerFinishRoundEarly,
@@ -49,10 +60,12 @@ import {
   startShowdownMatch,
   submitSabotageDraftPick,
   subscribeToShowdownRoom,
+  updateMaxRoundsSetting,
   updateStartingRoundSetting,
 } from '../lib/showdownService';
 import { OpponentStrip } from './OpponentStrip';
 import { CardBack, PlayingCard } from './PlayingCard';
+import { SabotageToast } from './SabotageToast';
 import { ShowdownBossSelect } from './ShowdownBossSelect';
 import { ShowdownGameOver } from './ShowdownGameOver';
 import { ShowdownLobby } from './ShowdownLobby';
@@ -110,17 +123,131 @@ export function ShowdownArena({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [botTicker, setBotTicker] = useState<string | null>(null);
+  const [playBatch, setPlayBatch] = useState<{
+    id: number;
+    cards: Card[];
+    label: string;
+    points: number;
+    doubled: boolean;
+    wildAsLabel: string | null;
+  } | null>(null);
+  const [jokerAnim, setJokerAnim] = useState<'banked' | 'destroyed' | null>(null);
+  const [toast, setToast] = useState<TableEvent | null>(null);
+  const [sabotageToast, setSabotageToast] = useState<SabotageNotice | null>(null);
+  const [sabotageShake, setSabotageShake] = useState(false);
 
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
+  const sortModeRef = useRef(sortMode);
+  sortModeRef.current = sortMode;
   const botRunningRef = useRef(false);
   const mountedRef = useRef(true);
+  const refreshSeqRef = useRef(0);
+  const actionChainRef = useRef<Promise<void>>(Promise.resolve());
+  const timersRef = useRef<number[]>([]);
+  const batchCounterRef = useRef(0);
+  const toastCounterRef = useRef(0);
+  const prevPendingSabCountRef = useRef(0);
+  const prevPhaseRef = useRef(initialSnapshot.room.phase);
+  const prevRoundRef = useRef(initialSnapshot.room.round);
+
+  const scheduleTimer = useCallback((fn: () => void, ms: number) => {
+    const id = window.setTimeout(() => {
+      timersRef.current = timersRef.current.filter((t) => t !== id);
+      if (mountedRef.current) fn();
+    }, ms);
+    timersRef.current.push(id);
+    return id;
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      timersRef.current.forEach((id) => window.clearTimeout(id));
+      timersRef.current = [];
     };
+  }, []);
+
+  const showToast = useCallback(
+    (title: string, detail: string, kind: TableEvent['kind'], durationMs = 2600) => {
+      toastCounterRef.current += 1;
+      const id = toastCounterRef.current;
+      setToast({ id, kind, title, detail });
+      scheduleTimer(() => {
+        setToast((curr) => (curr?.id === id ? null : curr));
+      }, durationMs);
+    },
+    [scheduleTimer]
+  );
+
+  const triggerJokerEvents = useCallback(
+    (events: Array<'joker_banked' | 'joker_destroyed'>) => {
+      if (events.includes('joker_destroyed')) {
+        sound.jokerDestroyed();
+        setJokerAnim('destroyed');
+        showToast(
+          'Both Jokers Destroyed!',
+          'Drew a 2nd Joker while holding one.',
+          'joker_destroyed',
+          3200
+        );
+        scheduleTimer(() => setJokerAnim(null), 500);
+      } else if (events.includes('joker_banked')) {
+        sound.jokerBanked();
+        setJokerAnim('banked');
+        showToast(
+          'Joker Banked!',
+          'Wildcard ready in your Joker slot.',
+          'joker_banked',
+          2600
+        );
+        scheduleTimer(() => setJokerAnim(null), 460);
+      }
+    },
+    [scheduleTimer, showToast]
+  );
+
+  const triggerSabotageNotice = useCallback(
+    (sender: string, tokenName: string, effectLabel: string, detail: string, incoming: boolean) => {
+      toastCounterRef.current += 1;
+      sound.sabotageSnap();
+      setSabotageToast({
+        id: toastCounterRef.current,
+        kind: 'target_tax',
+        sender,
+        target: incoming ? 'You' : sender,
+        effectLabel,
+        detail,
+        incoming,
+      });
+      if (incoming) {
+        setSabotageShake(true);
+        scheduleTimer(() => setSabotageShake(false), 420);
+      }
+    },
+    [scheduleTimer]
+  );
+
+  const runSerialized = useCallback(<T,>(task: () => Promise<T>): Promise<T> => {
+    let resolveResult!: (value: T) => void;
+    let rejectResult!: (err: unknown) => void;
+    const resultPromise = new Promise<T>((resolve, reject) => {
+      resolveResult = resolve;
+      rejectResult = reject;
+    });
+
+    actionChainRef.current = actionChainRef.current
+      .catch(() => {})
+      .then(async () => {
+        try {
+          resolveResult(await task());
+        } catch (err) {
+          rejectResult(err);
+        }
+      });
+
+    return resultPromise;
   }, []);
 
   const me = useMemo(
@@ -139,47 +266,157 @@ export function ShowdownArena({
     document.body.dataset.phase = `showdown_${snapshot.room.phase.toLowerCase()}`;
   }, [snapshot.room.phase]);
 
+  // Trigger dramatic Sabotage toast & sound when you get hit in SHOP or enter PLAYING with sabotages
+  useEffect(() => {
+    if (!me) return;
+    const prevCount = prevPendingSabCountRef.current;
+    const curCount = me.pendingSabotages.length;
+    if (snapshot.room.phase === 'SHOP' && curCount > prevCount) {
+      const latest = me.pendingSabotages[curCount - 1];
+      const def = SABOTAGE_TOKEN_MAP[latest.tokenId];
+      triggerSabotageNotice(
+        latest.fromName,
+        def.name,
+        def.effectLabel,
+        `${latest.fromName} hit you with ${def.name} for next round.`,
+        true
+      );
+    }
+    prevPendingSabCountRef.current = curCount;
+
+    const enteredNewRoundPlaying =
+      snapshot.room.phase === 'PLAYING' &&
+      (prevPhaseRef.current !== 'PLAYING' || prevRoundRef.current !== snapshot.room.round);
+    if (enteredNewRoundPlaying && me.activeEffects.length > 0) {
+      const first = me.activeEffects[0];
+      const def = SABOTAGE_TOKEN_MAP[first.tokenId];
+      const extra = me.activeEffects.length > 1 ? ` (+${me.activeEffects.length - 1} more)` : '';
+      triggerSabotageNotice(
+        first.fromName,
+        def.name,
+        def.effectLabel,
+        `${def.name} from ${first.fromName}${extra} is active this round.`,
+        true
+      );
+    }
+
+    if (snapshot.room.phase === 'GAME_OVER' && prevPhaseRef.current !== 'GAME_OVER') {
+      if (snapshot.room.winnerPlayerId === me.id) {
+        sound.roundClear();
+        sound.jokerChime();
+      } else {
+        sound.gameOver();
+      }
+    }
+
+    prevPhaseRef.current = snapshot.room.phase;
+    prevRoundRef.current = snapshot.room.round;
+  }, [me, snapshot.room.phase, snapshot.room.round, snapshot.room.winnerPlayerId, triggerSabotageNotice]);
+
   // Clear local card selection and reset scroll when round or phase shifts
   useEffect(() => {
     setSelectedCardIds([]);
     setIncludeBankedJoker(false);
+    setPlayBatch(null);
     if (typeof window !== 'undefined') {
       window.scrollTo(0, 0);
     }
   }, [snapshot.room.round, snapshot.room.phase]);
 
-  // Real-time Supabase subscription
+  // Real-time Supabase subscription (debounced + sequence-guarded, independent of sortMode)
   useEffect(() => {
     if (snapshot.mode !== 'supabase') return;
     const roomId = snapshot.room.id;
     const myUserId = me?.userId ?? '';
     const myPlayerId = snapshot.myPlayerId;
+    let debounceTimer: number | null = null;
 
     const refresh = async () => {
+      const seq = ++refreshSeqRef.current;
       const res = await fetchSupabaseRoomSnapshot(roomId, myUserId, myPlayerId);
-      if (res.snapshot) {
-        const ensured = await ensureOwnHandForCurrentRound(res.snapshot, sortMode);
-        setSnapshot(ensured);
-      }
+      if (!mountedRef.current || seq !== refreshSeqRef.current || !res.snapshot) return;
+      const ensured = await ensureOwnHandForCurrentRound(res.snapshot, sortModeRef.current);
+      if (!mountedRef.current || seq !== refreshSeqRef.current) return;
+      setSnapshot(ensured);
     };
 
     const unsub = subscribeToShowdownRoom(roomId, () => {
-      void refresh();
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null;
+        void refresh();
+      }, 90);
     });
-    return unsub;
-  }, [snapshot.mode, snapshot.room.id, snapshot.myPlayerId, me?.userId, sortMode]);
+    return () => {
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      unsub();
+    };
+  }, [snapshot.mode, snapshot.room.id, snapshot.myPlayerId, me?.userId]);
 
-  // Ensure non-host human guests deal their hand when entering PLAYING
+  // Ensure human guests & host-owned bots always have a hand matching room.round
   useEffect(() => {
     if (snapshot.mode !== 'supabase' || snapshot.room.phase !== 'PLAYING') return;
     if (!me || me.status !== 'active' || me.roundDone) return;
-    const hasCards = Boolean(snapshot.myPrivateHand && snapshot.myPrivateHand.hand.length > 0);
-    if (hasCards || me.playedHandsThisRound.length > 0) return;
+    const myHand = snapshot.myPrivateHand;
+    const wrongRound = !myHand || myHand.round !== snapshot.room.round;
+    const emptyStart =
+      myHand !== null &&
+      myHand.hand.length === 0 &&
+      me.playedHandsThisRound.length === 0 &&
+      me.roundScore === 0;
+    const botsNeedDeal =
+      Boolean(me.isHost) &&
+      snapshot.players.some((p) => {
+        if (!p.isBot || p.status !== 'active' || p.roundDone) return false;
+        const priv = snapshot.botPrivateHands[p.id];
+        return !priv || priv.round !== snapshot.room.round;
+      });
 
-    void ensureOwnHandForCurrentRound(snapshot, sortMode).then((ensured) => {
-      if (ensured !== snapshot) setSnapshot(ensured);
+    if (!wrongRound && !emptyStart && !botsNeedDeal) return;
+
+    void runSerialized(async () => {
+      let cur = snapshotRef.current;
+      const own = await ensureOwnHandForCurrentRound(cur, sortModeRef.current);
+      cur = own;
+      const withBots = await ensureBotHandsForCurrentRound(cur, sortModeRef.current);
+      if (mountedRef.current && withBots !== snapshotRef.current) {
+        setSnapshot(withBots);
+      }
     });
-  }, [snapshot, me, sortMode]);
+  }, [snapshot, me, runSerialized]);
+
+  // Host-authoritative auto-advance when all players finish PLAYING or ready up in SHOP
+  useEffect(() => {
+    const canHostAdvance = snapshot.mode === 'local' || Boolean(me?.isHost);
+    if (!canHostAdvance) return;
+
+    if (snapshot.room.phase === 'PLAYING' && allActivePlayersDone(snapshot.players)) {
+      const timer = window.setTimeout(() => {
+        void runSerialized(async () => {
+          const next = await maybeAdvanceAfterPlaying(snapshotRef.current);
+          if (mountedRef.current && next !== snapshotRef.current) {
+            setSnapshot(next);
+          }
+        });
+      }, 220);
+      return () => window.clearTimeout(timer);
+    }
+
+    if (
+      snapshot.room.phase === 'SHOP' &&
+      allActivePlayersShopReady(snapshot.room, snapshot.players)
+    ) {
+      const timer = window.setTimeout(() => {
+        void runSerialized(async () => {
+          const next = await maybeAdvanceFromShop(snapshotRef.current, sortModeRef.current);
+          if (mountedRef.current && next !== snapshotRef.current) {
+            setSnapshot(next);
+          }
+        });
+      }, 220);
+      return () => window.clearTimeout(timer);
+    }
+  }, [snapshot, me?.isHost, runSerialized]);
 
   // Host-driven paced CPU Bot runner (1 action per beat so solo testers can watch live!)
   useEffect(() => {
@@ -204,22 +441,24 @@ export function ShowdownArena({
     if (!hasBotWork) return;
 
     const delay = phase === 'BOSS_SELECT' ? 950 : phase === 'SHOP' ? 750 : 900;
-    const timer = window.setTimeout(async () => {
+    const timer = window.setTimeout(() => {
       if (botRunningRef.current) return;
       botRunningRef.current = true;
-      try {
-        const res = await executeOneBotStep(snapshotRef.current);
-        if (res && mountedRef.current) {
-          setSnapshot(res.snapshot);
-          setBotTicker(res.description);
+      void runSerialized(async () => {
+        try {
+          const res = await executeOneBotStep(snapshotRef.current);
+          if (res && mountedRef.current) {
+            setSnapshot(res.snapshot);
+            setBotTicker(res.description);
+          }
+        } finally {
+          botRunningRef.current = false;
         }
-      } finally {
-        botRunningRef.current = false;
-      }
+      });
     }, delay);
 
     return () => window.clearTimeout(timer);
-  }, [snapshot, me?.isHost]);
+  }, [snapshot, me?.isHost, runSerialized]);
 
   // Sorted player hand
   const sortedHand: Card[] = useMemo(() => {
@@ -257,48 +496,77 @@ export function ShowdownArena({
     };
   }, [me, snapshot.myPrivateHand, selectedCardIds, includeBankedJoker, snapshot.room.activeBossId]);
 
-  const handleAddBot = useCallback(async (difficulty: BotDifficulty) => {
+  const handleAddBot = useCallback((difficulty: BotDifficulty) => {
     setBusy(true);
     setError(null);
-    const res = await addBotPlayer(snapshotRef.current, difficulty);
-    setBusy(false);
-    if (res.error) setError(res.error);
-    if (res.snapshot) setSnapshot(res.snapshot);
-  }, []);
+    void runSerialized(async () => {
+      try {
+        const res = await addBotPlayer(snapshotRef.current, difficulty);
+        if (res.error) setError(res.error);
+        if (res.snapshot) setSnapshot(res.snapshot);
+      } finally {
+        setBusy(false);
+      }
+    });
+  }, [runSerialized]);
 
-  const handleRemoveBot = useCallback(async (botPlayerId: string) => {
+  const handleRemoveBot = useCallback((botPlayerId: string) => {
     setBusy(true);
     setError(null);
-    const res = await removeBotPlayer(snapshotRef.current, botPlayerId);
-    setBusy(false);
-    if (res.error) setError(res.error);
-    if (res.snapshot) setSnapshot(res.snapshot);
-  }, []);
+    void runSerialized(async () => {
+      try {
+        const res = await removeBotPlayer(snapshotRef.current, botPlayerId);
+        if (res.error) setError(res.error);
+        if (res.snapshot) setSnapshot(res.snapshot);
+      } finally {
+        setBusy(false);
+      }
+    });
+  }, [runSerialized]);
 
-  const handleToggleStartingRound = useCallback(async (startingRound: 1 | 3) => {
-    const next = await updateStartingRoundSetting(snapshotRef.current, startingRound);
-    setSnapshot(next);
-  }, []);
+  const handleToggleStartingRound = useCallback((startingRound: 1 | 3) => {
+    void runSerialized(async () => {
+      const next = await updateStartingRoundSetting(snapshotRef.current, startingRound);
+      setSnapshot(next);
+    });
+  }, [runSerialized]);
 
-  const handleStartMatch = useCallback(async () => {
+  const handleToggleMaxRounds = useCallback((maxRounds: number | null) => {
+    void runSerialized(async () => {
+      const next = await updateMaxRoundsSetting(snapshotRef.current, maxRounds);
+      setSnapshot(next);
+    });
+  }, [runSerialized]);
+
+  const handleStartMatch = useCallback(() => {
     setBusy(true);
     setError(null);
-    const res = await startShowdownMatch(snapshotRef.current, sortMode);
-    setBusy(false);
-    if (res.error) setError(res.error);
-    if (res.snapshot) {
-      sound.select(true);
-      setSnapshot(res.snapshot);
-    }
-  }, [sortMode]);
+    void runSerialized(async () => {
+      try {
+        const res = await startShowdownMatch(snapshotRef.current, sortModeRef.current);
+        if (res.error) setError(res.error);
+        if (res.snapshot) {
+          sound.select(true);
+          setSnapshot(res.snapshot);
+        }
+      } finally {
+        setBusy(false);
+      }
+    });
+  }, [runSerialized]);
 
-  const handleSelectBoss = useCallback(async (bossId: BossModifierId) => {
+  const handleSelectBoss = useCallback((bossId: BossModifierId) => {
     setBusy(true);
-    const next = await selectBossModifier(snapshotRef.current, bossId, sortMode);
-    sound.roundClear();
-    setSnapshot(next);
-    setBusy(false);
-  }, [sortMode]);
+    void runSerialized(async () => {
+      try {
+        const next = await selectBossModifier(snapshotRef.current, bossId, sortModeRef.current);
+        sound.roundClear();
+        setSnapshot(next);
+      } finally {
+        setBusy(false);
+      }
+    });
+  }, [runSerialized]);
 
   const handleToggleCard = useCallback((cardId: string) => {
     if (!me || me.roundDone || me.status !== 'active') return;
@@ -323,118 +591,226 @@ export function ShowdownArena({
     });
   }, [me, selectedCardIds.length]);
 
-  const handlePlayHand = useCallback(async () => {
+  const handlePlayHand = useCallback(() => {
     if (!me || busy || me.roundDone || me.playsLeft <= 0) return;
     const total = selectedCardIds.length + (includeBankedJoker && me.bankedJoker ? 1 : 0);
     if (total === 0) return;
 
+    const chosenIds = [...selectedCardIds];
+    const useJoker = includeBankedJoker;
+    const previewStrength = livePreview?.strength ?? 1;
+
     setBusy(true);
-    const res = await performPlayerPlayHand(
-      snapshotRef.current,
-      me.id,
-      selectedCardIds,
-      includeBankedJoker,
-      sortMode
-    );
-    setBusy(false);
-    if (!res) return;
+    void runSerialized(async () => {
+      try {
+        const res = await performPlayerPlayHand(
+          snapshotRef.current,
+          me.id,
+          chosenIds,
+          useJoker,
+          sortModeRef.current
+        );
+        if (!res) return;
 
-    setSelectedCardIds([]);
-    setIncludeBankedJoker(false);
-    sound.playHand(livePreview?.strength ?? 1);
-    if (res.jokerEvents.includes('joker_destroyed')) sound.jokerDestroyed();
-    else if (res.jokerEvents.includes('joker_banked')) sound.jokerBanked();
-    if (res.roundEnded) {
-      const updatedMe = res.snapshot.players.find((p) => p.id === me.id);
-      if (updatedMe?.status === 'eliminated') sound.gameOver();
-      else if (updatedMe?.shieldSavedThisRound) sound.shieldSave();
-      else sound.roundClear();
-    }
-    setSnapshot(res.snapshot);
-  }, [me, busy, selectedCardIds, includeBankedJoker, sortMode, livePreview?.strength]);
+        setSelectedCardIds([]);
+        setIncludeBankedJoker(false);
+        sound.playHand(previewStrength);
 
-  const handleDiscard = useCallback(async () => {
+        batchCounterRef.current += 1;
+        const batchId = batchCounterRef.current;
+        setPlayBatch({
+          id: batchId,
+          cards: res.playedHand.cards,
+          label: res.playedHand.label,
+          points: res.playedHand.points,
+          doubled: res.playedHand.doubled,
+          wildAsLabel: res.playedHand.wildAsLabel,
+        });
+        scheduleTimer(() => {
+          setPlayBatch((curr) => (curr?.id === batchId ? null : curr));
+        }, 1150);
+
+        if (res.jokerEvents.length > 0) {
+          triggerJokerEvents(res.jokerEvents);
+        }
+        if (res.roundEnded) {
+          const updatedMe = res.snapshot.players.find((p) => p.id === me.id);
+          if (updatedMe?.status === 'eliminated') sound.gameOver();
+          else if (updatedMe?.shieldSavedThisRound) {
+            sound.shieldSave();
+            showToast('Shield Saved You!', 'Your Shield broke to keep you in the match.', 'shield_saved', 3200);
+          } else {
+            sound.roundClear();
+          }
+        }
+        setSnapshot(res.snapshot);
+      } finally {
+        setBusy(false);
+      }
+    });
+  }, [me, busy, selectedCardIds, includeBankedJoker, livePreview?.strength, runSerialized, scheduleTimer, triggerJokerEvents, showToast]);
+
+  const handleDiscard = useCallback(() => {
     if (!me || busy || me.roundDone || me.discardsLeft <= 0 || selectedCardIds.length === 0) return;
+    const chosenIds = [...selectedCardIds];
     setBusy(true);
-    const res = await performPlayerDiscard(
-      snapshotRef.current,
-      me.id,
-      selectedCardIds,
-      sortMode
-    );
-    setBusy(false);
-    if (!res) return;
+    void runSerialized(async () => {
+      try {
+        const res = await performPlayerDiscard(
+          snapshotRef.current,
+          me.id,
+          chosenIds,
+          sortModeRef.current
+        );
+        if (!res) return;
 
-    setSelectedCardIds([]);
-    setIncludeBankedJoker(false);
-    sound.discard();
-    if (res.jokerEvents.includes('joker_destroyed')) sound.jokerDestroyed();
-    else if (res.jokerEvents.includes('joker_banked')) sound.jokerBanked();
-    setSnapshot(res.snapshot);
-  }, [me, busy, selectedCardIds, sortMode]);
+        setSelectedCardIds([]);
+        setIncludeBankedJoker(false);
+        sound.discard();
+        if (res.jokerEvents.length > 0) {
+          triggerJokerEvents(res.jokerEvents);
+        }
+        setSnapshot(res.snapshot);
+      } finally {
+        setBusy(false);
+      }
+    });
+  }, [me, busy, selectedCardIds, runSerialized, triggerJokerEvents]);
 
-  const handleActivateBonus = useCallback(async (itemId: ShopItemId) => {
+  const handleActivateBonus = useCallback((itemId: ShopItemId) => {
     if (!me || busy || me.roundDone) return;
     setBusy(true);
-    const res = await performPlayerActivateBonus(snapshotRef.current, me.id, itemId, sortMode);
-    setBusy(false);
-    if (!res) return;
-    sound.shopBuy();
-    setSnapshot(res.snapshot);
-  }, [me, busy, sortMode]);
+    void runSerialized(async () => {
+      try {
+        const res = await performPlayerActivateBonus(
+          snapshotRef.current,
+          me.id,
+          itemId,
+          sortModeRef.current
+        );
+        if (!res) return;
+        sound.shopBuy();
+        if (res.jokerEvents.length > 0) {
+          triggerJokerEvents(res.jokerEvents);
+        } else {
+          showToast(res.toast.title, res.toast.detail, res.toast.kind, 2400);
+        }
+        setSnapshot(res.snapshot);
+      } finally {
+        setBusy(false);
+      }
+    });
+  }, [me, busy, runSerialized, triggerJokerEvents, showToast]);
 
-  const handleFinishEarly = useCallback(async () => {
+  const handleFinishEarly = useCallback(() => {
     if (!me || busy || me.roundDone) return;
     setBusy(true);
-    const next = await performPlayerFinishRoundEarly(snapshotRef.current, me.id);
-    sound.roundClear();
-    setSnapshot(next);
-    setBusy(false);
-  }, [me, busy]);
+    void runSerialized(async () => {
+      try {
+        const next = await performPlayerFinishRoundEarly(snapshotRef.current, me.id);
+        sound.roundClear();
+        setSnapshot(next);
+      } finally {
+        setBusy(false);
+      }
+    });
+  }, [me, busy, runSerialized]);
 
   const handleDraftSabotage = useCallback(
-    async (tokenId: SabotagePickToken, targetPlayerId: string | null) => {
+    (tokenId: SabotagePickToken, targetPlayerId: string | null) => {
       if (!me || busy) return;
       setBusy(true);
       setError(null);
-      const res = await submitSabotageDraftPick(
-        snapshotRef.current,
-        me.id,
-        tokenId,
-        targetPlayerId
-      );
-      setBusy(false);
-      if (res.error) setError(res.error);
-      else sound.shopBuy();
-      setSnapshot(res.snapshot);
+      void runSerialized(async () => {
+        try {
+          const res = await submitSabotageDraftPick(
+            snapshotRef.current,
+            me.id,
+            tokenId,
+            targetPlayerId
+          );
+          if (res.error) setError(res.error);
+          else if (tokenId !== 'skip') {
+            const def = SABOTAGE_TOKEN_MAP[tokenId];
+            const target = res.snapshot.players.find((p) => p.id === targetPlayerId);
+            triggerSabotageNotice(
+              me.displayName,
+              def.name,
+              def.effectLabel,
+              `Hit ${target?.displayName ?? 'opponent'} with ${def.name} for next round.`,
+              false
+            );
+          } else {
+            sound.select(false);
+          }
+          setSnapshot(res.snapshot);
+        } finally {
+          setBusy(false);
+        }
+      });
     },
-    [me, busy]
+    [me, busy, runSerialized, triggerSabotageNotice]
   );
 
-  const handleShopPurchase = useCallback(async (itemId: ShopItemId) => {
+  const handleShopPurchase = useCallback((itemId: ShopItemId) => {
     if (!me || busy) return;
     setBusy(true);
-    const next = await purchaseShowdownShopItem(snapshotRef.current, me.id, itemId);
-    sound.shopBuy();
-    setSnapshot(next);
-    setBusy(false);
-  }, [me, busy]);
+    void runSerialized(async () => {
+      try {
+        const next = await purchaseShowdownShopItem(snapshotRef.current, me.id, itemId);
+        if (next !== snapshotRef.current) sound.shopBuy();
+        setSnapshot(next);
+      } finally {
+        setBusy(false);
+      }
+    });
+  }, [me, busy, runSerialized]);
 
-  const handleToggleReady = useCallback(async () => {
+  const handleToggleReady = useCallback(() => {
     if (!me || busy) return;
     setBusy(true);
-    const next = await markShopReady(snapshotRef.current, me.id, !me.shopReady);
-    sound.select(!me.shopReady);
-    setSnapshot(next);
-    setBusy(false);
-  }, [me, busy]);
+    void runSerialized(async () => {
+      try {
+        const next = await markShopReady(snapshotRef.current, me.id, !me.shopReady);
+        sound.select(!me.shopReady);
+        setSnapshot(next);
+      } finally {
+        setBusy(false);
+      }
+    });
+  }, [me, busy, runSerialized]);
 
-  const handleRematch = useCallback(async () => {
+  const handleRematch = useCallback(() => {
     setBusy(true);
-    const next = await rematchShowdownRoom(snapshotRef.current);
-    setSnapshot(next);
-    setBusy(false);
-  }, []);
+    void runSerialized(async () => {
+      try {
+        const next = await rematchShowdownRoom(snapshotRef.current);
+        setSabotageToast(null);
+        setToast(null);
+        setBotTicker(null);
+        setSnapshot(next);
+      } finally {
+        setBusy(false);
+      }
+    });
+  }, [runSerialized]);
+
+  // Keyboard shortcuts during PLAYING: Enter plays selected hand, Escape clears selection
+  useEffect(() => {
+    if (snapshot.room.phase !== 'PLAYING' || !me || me.roundDone) return;
+    const count = selectedCardIds.length + (includeBankedJoker && me.bankedJoker ? 1 : 0);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && count > 0) {
+        setSelectedCardIds([]);
+        setIncludeBankedJoker(false);
+      } else if (e.key === 'Enter' && count > 0 && me.playsLeft > 0 && !busy) {
+        e.preventDefault();
+        handlePlayHand();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [snapshot.room.phase, me, selectedCardIds.length, includeBankedJoker, busy, handlePlayHand]);
 
   // --- Phase Routing ---
   if (snapshot.room.phase === 'LOBBY') {
@@ -449,6 +825,7 @@ export function ShowdownArena({
         onAddBot={handleAddBot}
         onRemoveBot={handleRemoveBot}
         onToggleStartingRound={handleToggleStartingRound}
+        onToggleMaxRounds={handleToggleMaxRounds}
         onStartMatch={handleStartMatch}
         onLeave={onLeave}
       />
@@ -469,16 +846,19 @@ export function ShowdownArena({
 
   if (snapshot.room.phase === 'SHOP') {
     return (
-      <ShowdownShopView
-        room={snapshot.room}
-        players={snapshot.players}
-        myPlayerId={snapshot.myPlayerId}
-        busy={busy}
-        error={error}
-        onDraftSabotage={handleDraftSabotage}
-        onPurchaseItem={handleShopPurchase}
-        onToggleReady={handleToggleReady}
-      />
+      <>
+        <SabotageToast notice={sabotageToast} placement="bottom-right" onDismiss={() => setSabotageToast(null)} />
+        <ShowdownShopView
+          room={snapshot.room}
+          players={snapshot.players}
+          myPlayerId={snapshot.myPlayerId}
+          busy={busy}
+          error={error}
+          onDraftSabotage={handleDraftSabotage}
+          onPurchaseItem={handleShopPurchase}
+          onToggleReady={handleToggleReady}
+        />
+      </>
     );
   }
 
@@ -520,9 +900,15 @@ export function ShowdownArena({
 
   return (
     <div className="min-h-screen w-full solatro-table-surface solatro-felt-grain flex flex-col justify-between overflow-x-hidden">
+      <SabotageToast notice={sabotageToast} placement="bottom-right" onDismiss={() => setSabotageToast(null)} />
+
       {/* Compact Showdown Top Bar */}
       <header className="w-full max-w-6xl mx-auto px-3 sm:px-6 pt-3">
-        <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 px-4 py-2.5 rounded-[14px] bg-[#152036] border border-[#24334F]">
+        <div
+          className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 px-4 py-2.5 rounded-[14px] bg-[#152036] border ${
+            sabotageShake ? 'border-[#E05A5A] animate-sabotage-shake' : 'border-[#24334F]'
+          }`}
+        >
           <div className="flex items-center gap-3 shrink-0">
             <span className="font-mono font-extrabold text-[13px] tracking-[0.18em] px-2.5 py-1 rounded-[7px] bg-[#0E1626] border border-[#E6B84C]/45 text-[#E6B84C]">
               {snapshot.room.code}
@@ -536,6 +922,11 @@ export function ShowdownArena({
               >
                 {snapshot.room.round}
               </span>
+              {snapshot.room.settings.maxRounds ? (
+                <span className="text-[12px] font-semibold text-[#6F82A3] tabular-nums">
+                  /{snapshot.room.settings.maxRounds}
+                </span>
+              ) : null}
             </div>
             {activeBoss && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#361A1D] border border-[#C85A53]/55 text-[11px] font-semibold text-[#F5B7B1]">
@@ -641,16 +1032,30 @@ export function ShowdownArena({
               Your Joker
             </span>
             {me.bankedJoker ? (
-              <PlayingCard
-                card={me.bankedJoker}
-                selected={includeBankedJoker}
-                disabled={!includeBankedJoker && selectionFull}
-                onClick={handleToggleJoker}
-                wildAsLabel={includeBankedJoker ? livePreview?.wildAsLabel ?? null : null}
-                size="sm"
-              />
+              <div
+                className={
+                  jokerAnim === 'banked'
+                    ? 'animate-joker-bank'
+                    : jokerAnim === 'destroyed'
+                      ? 'animate-joker-shatter'
+                      : ''
+                }
+              >
+                <PlayingCard
+                  card={me.bankedJoker}
+                  selected={includeBankedJoker}
+                  disabled={!includeBankedJoker && selectionFull}
+                  onClick={handleToggleJoker}
+                  wildAsLabel={includeBankedJoker ? livePreview?.wildAsLabel ?? null : null}
+                  size="sm"
+                />
+              </div>
             ) : (
-              <div className="w-[56px] h-[80px] rounded-[7px] border border-dashed border-[#E6B84C]/35 bg-[#111A2E]/65 flex flex-col items-center justify-center text-[10px] text-[#7F92B2]">
+              <div
+                className={`w-[56px] h-[80px] rounded-[7px] border border-dashed border-[#E6B84C]/35 bg-[#111A2E]/65 flex flex-col items-center justify-center text-[10px] text-[#7F92B2] ${
+                  jokerAnim === 'destroyed' ? 'animate-joker-shatter' : ''
+                }`}
+              >
                 <Sparkles className="w-4 h-4 text-[#E6B84C]/45 mb-0.5" aria-hidden="true" />
                 Empty
               </div>
@@ -658,7 +1063,66 @@ export function ShowdownArena({
           </div>
 
           {/* Center Preview */}
-          <div className="col-span-2 md:col-span-1 order-3 md:order-2 flex flex-col items-center justify-center text-center min-h-[96px] rounded-[14px] bg-[#101829]/65 border border-[#202E49] px-4 py-3">
+          <div className="col-span-2 md:col-span-1 order-3 md:order-2 flex flex-col items-center justify-center text-center relative min-h-[112px] rounded-[14px] bg-[#101829]/65 border border-[#202E49] px-4 py-3">
+            {/* Transient Toast for Joker Bank/Destroy, Bonus, or Shield */}
+            {toast && (
+              <div
+                role="status"
+                aria-live="polite"
+                className={`absolute -top-3.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3.5 py-1.5 rounded-[8px] text-[12px] font-semibold shadow-lg whitespace-nowrap border animate-modal-rise ${
+                  toast.kind === 'joker_destroyed'
+                    ? 'bg-[#361A1D] border-[#C85A53]/70 text-[#F8D0CC]'
+                    : 'bg-[#1D2A44] border-[#E6B84C]/65 text-[#F2D27E]'
+                }`}
+              >
+                <span>{toast.title}</span>
+                <button
+                  type="button"
+                  onClick={() => setToast(null)}
+                  aria-label="Dismiss message"
+                  className="opacity-75 hover:opacity-100 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* Played Hand Flight Animation */}
+            {playBatch && (
+              <div
+                className="absolute inset-0 z-20 flex flex-col items-center justify-center pointer-events-none"
+                aria-hidden="true"
+              >
+                <div className="flex items-center justify-center -space-x-3 sm:-space-x-2">
+                  {playBatch.cards.map((card, i) => (
+                    <div
+                      key={`${playBatch.id}-${card.id}`}
+                      style={{ animationDelay: `${i * 35}ms` }}
+                      className="animate-card-play-showdown"
+                    >
+                      <PlayingCard
+                        card={card}
+                        size="sm"
+                        wildAsLabel={card.isJoker ? playBatch.wildAsLabel : null}
+                      />
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-1.5 animate-played-banner flex items-baseline gap-2 px-3.5 py-1 rounded-[8px] bg-[#152036] border border-[#E6B84C]/70 shadow-xl">
+                  <span
+                    className="text-[14px] font-bold text-[#FBF8F1]"
+                    style={{ fontFamily: 'var(--font-display)' }}
+                  >
+                    {playBatch.label}
+                  </span>
+                  <span className="font-mono font-bold text-[14px] text-[#E6B84C] tabular-nums">
+                    +{playBatch.points}
+                    {playBatch.doubled ? ' (2×)' : ''}
+                  </span>
+                </div>
+              </div>
+            )}
+
             {me.roundDone ? (
               <div className="flex flex-col items-center gap-1.5">
                 {me.status === 'eliminated' ? (

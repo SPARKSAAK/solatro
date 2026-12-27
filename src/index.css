@@ -220,9 +220,34 @@
   }
 }
 
+@keyframes cardPlayShowdown {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.92);
+  }
+  20% {
+    opacity: 1;
+    transform: translate3d(0, -4px, 0) scale(1.04);
+  }
+  78% {
+    opacity: 1;
+    transform: translate3d(0, -4px, 0) scale(1.02);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -18px, 0) scale(0.95);
+  }
+}
+
 .animate-card-play {
   @media (prefers-reduced-motion: no-preference) {
     animation: cardPlayLaunch 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+}
+
+.animate-card-play-showdown {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: cardPlayShowdown 980ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
   }
 }
 

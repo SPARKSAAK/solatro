@@ -33,6 +33,7 @@ interface ShowdownLobbyProps {
   onAddBot: (difficulty: BotDifficulty) => void;
   onRemoveBot: (botPlayerId: string) => void;
   onToggleStartingRound: (round: 1 | 3) => void;
+  onToggleMaxRounds: (maxRounds: number | null) => void;
   onStartMatch: () => void;
   onLeave: () => void;
 }
@@ -47,6 +48,7 @@ export function ShowdownLobby({
   onAddBot,
   onRemoveBot,
   onToggleStartingRound,
+  onToggleMaxRounds,
   onStartMatch,
   onLeave,
 }: ShowdownLobbyProps) {
@@ -277,32 +279,64 @@ export function ShowdownLobby({
               )}
             </div>
 
-            <div className="flex items-center gap-2">
-              <ShieldAlert className="w-4 h-4 text-[#E6B84C]" aria-hidden="true" />
-              <span className="text-[12px] text-[#9FB0CB]">Start at:</span>
-              <div className="inline-flex rounded-[7px] bg-[#0B1221] border border-[#24334F] p-0.5">
-                <button
-                  type="button"
-                  onClick={() => onToggleStartingRound(1)}
-                  className={`px-2.5 py-1 text-[12px] font-semibold rounded-[5px] cursor-pointer ${
-                    room.settings.startingRound === 1
-                      ? 'bg-[#E6B84C] text-[#0B1221]'
-                      : 'text-[#8FA2C1] hover:text-[#DCE4F0]'
-                  }`}
-                >
-                  Round 1
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onToggleStartingRound(3)}
-                  className={`px-2.5 py-1 text-[12px] font-semibold rounded-[5px] cursor-pointer ${
-                    room.settings.startingRound === 3
-                      ? 'bg-[#E6B84C] text-[#0B1221]'
-                      : 'text-[#8FA2C1] hover:text-[#DCE4F0]'
-                  }`}
-                >
-                  Round 3 (Boss)
-                </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2">
+                <span className="text-[12px] text-[#9FB0CB]">Format:</span>
+                <div className="inline-flex rounded-[7px] bg-[#0B1221] border border-[#24334F] p-0.5" role="group" aria-label="Showdown match format">
+                  <button
+                    type="button"
+                    data-testid="format-last-standing-btn"
+                    onClick={() => onToggleMaxRounds(null)}
+                    className={`px-2.5 py-1 text-[12px] font-semibold rounded-[5px] cursor-pointer ${
+                      !room.settings.maxRounds
+                        ? 'bg-[#E6B84C] text-[#0B1221]'
+                        : 'text-[#8FA2C1] hover:text-[#DCE4F0]'
+                    }`}
+                  >
+                    Last Standing
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="format-7round-btn"
+                    onClick={() => onToggleMaxRounds(7)}
+                    className={`px-2.5 py-1 text-[12px] font-semibold rounded-[5px] cursor-pointer ${
+                      room.settings.maxRounds === 7
+                        ? 'bg-[#E6B84C] text-[#0B1221]'
+                        : 'text-[#8FA2C1] hover:text-[#DCE4F0]'
+                    }`}
+                  >
+                    7-Round
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 text-[#E6B84C]" aria-hidden="true" />
+                <span className="text-[12px] text-[#9FB0CB]">Start at:</span>
+                <div className="inline-flex rounded-[7px] bg-[#0B1221] border border-[#24334F] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => onToggleStartingRound(1)}
+                    className={`px-2.5 py-1 text-[12px] font-semibold rounded-[5px] cursor-pointer ${
+                      room.settings.startingRound === 1
+                        ? 'bg-[#E6B84C] text-[#0B1221]'
+                        : 'text-[#8FA2C1] hover:text-[#DCE4F0]'
+                    }`}
+                  >
+                    Round 1
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onToggleStartingRound(3)}
+                    className={`px-2.5 py-1 text-[12px] font-semibold rounded-[5px] cursor-pointer ${
+                      room.settings.startingRound === 3
+                        ? 'bg-[#E6B84C] text-[#0B1221]'
+                        : 'text-[#8FA2C1] hover:text-[#DCE4F0]'
+                    }`}
+                  >
+                    Round 3 (Boss)
+                  </button>
+                </div>
               </div>
             </div>
           </div>

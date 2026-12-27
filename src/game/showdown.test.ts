@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createEmptyInventory } from './engine';
 import { evaluatePokerHand } from './poker';
+import { formatShowdownSummaryText } from './shareCard';
 import {
   chooseBotAction,
   chooseBotBossOption,
@@ -319,6 +320,7 @@ test('Joker banking and 2nd-Joker destruction work in Showdown hand ops', () => 
     playerId: 'p1',
     roomId: 'room-1',
     userId: 'user-p1',
+    round: 1,
     deck: [
       std(2, 'clubs'),
       { id: 'joker-1', isJoker: true as const, jokerIndex: 1 as const },
@@ -372,4 +374,56 @@ test('CPU bot can play a full round, pick boss, shop, and draft sabotage legally
   assert.ok(curP.totalScore > 0);
   assert.ok(chooseBotBossOption(['short_hand', 'two_plays', 'wild_drought'], 'sharp') === 'two_plays');
   assert.deepEqual(chooseBotShopPurchases(160, createEmptyInventory(), 'sharp'), ['shield', 'extra_card']);
+});
+
+test('House Rake (double_step) does not raise a 0-point hand up to 5 points', () => {
+  const pair = [std(9, 'spades'), std(9, 'clubs')];
+  const evalPair = evaluatePokerHand(pair)!;
+  // Pair = 10 -> House Rake (-5) = 5
+  assert.equal(scoreShowdownHand(evalPair, pair, false, 'double_step', [], true).finalPoints, 5);
+  // Pair = 10 -> Static (-10) = 0 (first hand), so House Rake should NOT bump it back up to 5!
+  const staticEffects = [{ tokenId: 'joker_jam' as const, fromPlayerId: 'x', fromName: 'Rival' }];
+  const withStatic = scoreShowdownHand(evalPair, pair, false, 'double_step', staticEffects, true);
+  assert.equal(withStatic.finalPoints, 0);
+});
+
+test('7-Round Showdown format ends after Round 7 even with multiple survivors', () => {
+  const players = [
+    makePlayer({ id: 'p1', displayName: 'Maya', seatIndex: 0, totalScore: 540, roundDone: true, bestHandLabel: 'Full House', bestHandPoints: 60 }),
+    makePlayer({ id: 'p2', displayName: 'Ace', seatIndex: 1, totalScore: 610, roundDone: true, bestHandLabel: 'Four of a Kind', bestHandPoints: 100 }),
+    makePlayer({ id: 'p3', displayName: 'Vega CPU', seatIndex: 2, totalScore: 220, status: 'eliminated', eliminatedRound: 4 }),
+  ];
+
+  const r6Room = makeRoom({
+    phase: 'PLAYING',
+    round: 6,
+    settings: { maxPlayers: 4, startingRound: 1, botSpeedMs: 850, maxRounds: 7 },
+  });
+  assert.equal(resolveAfterPlayingPhase(r6Room, players).nextPhase, 'SHOP');
+
+  const r7Room = makeRoom({
+    phase: 'PLAYING',
+    round: 7,
+    settings: { maxPlayers: 4, startingRound: 1, botSpeedMs: 850, maxRounds: 7 },
+  });
+  const end = resolveAfterPlayingPhase(r7Room, players);
+  assert.equal(end.nextPhase, 'GAME_OVER');
+  assert.equal(end.room.winnerPlayerId, 'p2');
+
+  const summary = formatShowdownSummaryText(end.room, players);
+  assert.ok(summary.includes('Ace Wins!'));
+  assert.ok(summary.includes('7-Round Match'));
+  assert.ok(summary.includes('1. Ace — 610 pts'));
+});
+
+test('dealFreshShowdownHand tags privateHand with exact round number', () => {
+  const p = makePlayer({ id: 'p1', displayName: 'A', seatIndex: 0 });
+  const r1 = dealFreshShowdownHand(p, 1, null);
+  const r3 = dealFreshShowdownHand(p, 3, 'wild_drought');
+  assert.equal(r1.privateHand.round, 1);
+  assert.equal(r3.privateHand.round, 3);
+  // Wild Drought removes all unbanked Jokers from deck and hand
+  assert.equal(r3.privateHand.deck.some((c) => c.isJoker), false);
+  assert.equal(r3.privateHand.hand.some((c) => c.isJoker), false);
+  assert.equal(r3.player.bankedJoker, null);
 });

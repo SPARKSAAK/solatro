@@ -1,3 +1,5 @@
+import { computeFinalStandings } from './showdownRules';
+import { ShowdownPlayer, ShowdownRoom } from './showdownTypes';
 import { BestStats, GameState } from './types';
 
 export function getOutcomeMeta(state: GameState): {
@@ -328,6 +330,129 @@ export async function renderMatchSummaryPng(
   const footerText = `Hands: ${state.handsPlayedTotal}  ·  Jokers Banked: ${state.jokersBankedTotal}`;
   const fw = ctx.measureText(footerText).width;
   ctx.fillText(footerText, width - 92 - fw, 558);
+
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), 'image/png');
+  });
+}
+
+export function formatShowdownSummaryText(
+  room: ShowdownRoom,
+  players: ShowdownPlayer[]
+): string {
+  const standings = computeFinalStandings(players);
+  const winner = standings[0];
+  const format =
+    typeof room.settings.maxRounds === 'number' && room.settings.maxRounds > 0
+      ? `${room.settings.maxRounds}-Round Match`
+      : 'Last Standing';
+
+  const lines: string[] = [
+    `🏆 SOLATRO SHOWDOWN — ${winner ? `${winner.displayName} Wins!` : 'Match Complete'}`,
+    `Room: ${room.code} · ${format} · Round ${room.round}`,
+  ];
+
+  standings.forEach((p, idx) => {
+    const medal = idx === 0 ? '1.' : idx === 1 ? '2.' : idx === 2 ? '3.' : `${idx + 1}.`;
+    const best = p.bestHandLabel ? ` (Best: ${p.bestHandLabel} +${p.bestHandPoints})` : '';
+    const status = p.status === 'active' ? 'Alive' : `Out R${p.eliminatedRound ?? room.round}`;
+    lines.push(`${medal} ${p.displayName} — ${p.totalScore} pts · ${status}${best}`);
+  });
+
+  return lines.join('\n');
+}
+
+/**
+ * Renders a crisp 1200x630 PNG Showdown podium summary card via 2D Canvas.
+ */
+export async function renderShowdownSummaryPng(
+  room: ShowdownRoom,
+  players: ShowdownPlayer[]
+): Promise<Blob | null> {
+  if (typeof document === 'undefined') return null;
+
+  const standings = computeFinalStandings(players);
+  const winner = standings[0];
+  const width = 1200;
+  const height = 630;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  // Felt navy background gradient
+  const bg = ctx.createRadialGradient(width / 2, height * 0.35, 60, width / 2, height / 2, width * 0.72);
+  bg.addColorStop(0, '#162440');
+  bg.addColorStop(0.6, '#0E1729');
+  bg.addColorStop(1, '#080E1B');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+
+  // Outer card frame
+  drawRoundedRect(ctx, 44, 44, width - 88, height - 88, 24);
+  ctx.fillStyle = 'rgba(21, 32, 54, 0.92)';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(230, 184, 76, 0.45)';
+  ctx.stroke();
+
+  // Header brand + room code
+  ctx.fillStyle = '#E6B84C';
+  ctx.font = '700 22px system-ui, -apple-system, sans-serif';
+  ctx.fillText('SOLATRO SHOWDOWN', 92, 112);
+
+  ctx.fillStyle = '#9FB0CB';
+  ctx.font = '600 18px ui-monospace, SFMono-Regular, monospace';
+  const formatText =
+    typeof room.settings.maxRounds === 'number' && room.settings.maxRounds > 0
+      ? `${room.settings.maxRounds}-ROUND MATCH`
+      : 'LAST STANDING';
+  const badge = `ROOM ${room.code}  ·  ${formatText}`;
+  const bw = ctx.measureText(badge).width;
+  ctx.fillText(badge, width - 92 - bw, 112);
+
+  // Winner Headline
+  ctx.fillStyle = '#FBF8F1';
+  ctx.font = '800 56px system-ui, -apple-system, sans-serif';
+  ctx.fillText(winner ? `${winner.displayName} Wins!` : 'Match Complete', 92, 194);
+
+  ctx.fillStyle = '#9FB0CB';
+  ctx.font = '500 20px system-ui, -apple-system, sans-serif';
+  ctx.fillText(`Completed in Round ${room.round} · ${standings.length} Players`, 92, 232);
+
+  // Standings rows
+  standings.slice(0, 4).forEach((p, idx) => {
+    const ry = 268 + idx * 72;
+    drawRoundedRect(ctx, 92, ry, width - 184, 58, 12);
+    ctx.fillStyle = idx === 0 ? 'rgba(230, 184, 76, 0.14)' : '#0D1526';
+    ctx.fill();
+    ctx.lineWidth = idx === 0 ? 2 : 1;
+    ctx.strokeStyle = idx === 0 ? 'rgba(230, 184, 76, 0.72)' : '#263756';
+    ctx.stroke();
+
+    ctx.fillStyle = idx === 0 ? '#E6B84C' : '#9FB0CB';
+    ctx.font = '800 22px ui-monospace, SFMono-Regular, monospace';
+    ctx.fillText(`#${idx + 1}`, 116, ry + 37);
+
+    ctx.fillStyle = '#FBF8F1';
+    ctx.font = '700 22px system-ui, -apple-system, sans-serif';
+    ctx.fillText(p.displayName, 174, ry + 37);
+
+    ctx.fillStyle = '#8FA2C1';
+    ctx.font = '500 16px system-ui, -apple-system, sans-serif';
+    const meta =
+      p.bestHandLabel
+        ? `Best: ${p.bestHandLabel} (+${p.bestHandPoints})  ·  Sabotages: ${p.sabotagesSentTotal}/${p.sabotagesReceivedTotal}`
+        : `Sabotages: ${p.sabotagesSentTotal}/${p.sabotagesReceivedTotal}`;
+    ctx.fillText(meta, 430, ry + 36);
+
+    ctx.fillStyle = idx === 0 ? '#E6B84C' : '#DCE4F0';
+    ctx.font = '800 26px ui-monospace, SFMono-Regular, monospace';
+    const scoreStr = `${p.totalScore}`;
+    const sw = ctx.measureText(scoreStr).width;
+    ctx.fillText(scoreStr, width - 116 - sw, ry + 38);
+  });
 
   return new Promise((resolve) => {
     canvas.toBlob((blob) => resolve(blob), 'image/png');
