@@ -1,0 +1,227 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-table-bg: #0B1221;
+  --color-table-tray: #152036;
+  --color-table-tray-deep: #101829;
+  --color-table-border: #24334F;
+  --color-gold: #E6B84C;
+  --color-gold-soft: #F2D27E;
+  --color-ivory: #FBF8F1;
+  --color-ivory-edge: #E5DDD0;
+  --color-ink: #161C28;
+  --color-suit-red: #C83232;
+  --color-suit-black: #182235;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    background-color: #0B1221;
+    color: #F1EDE4;
+    font-family: var(--font-sans);
+  }
+}
+
+/* Tactile card-table surface — subtle radial navy vignette with fine baize texture */
+.solatro-table-surface {
+  background-color: #0B1221;
+  background-image:
+    radial-gradient(ellipse 85% 65% at 50% 42%, #131F36 0%, #0D1628 58%, #09101D 100%);
+}
+
+/* Subtle dot/linen pattern for felt feel (pure CSS, zero network requests) */
+.solatro-felt-grain {
+  background-image: radial-gradient(rgba(230, 184, 76, 0.032) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* Card surface shadow & ivory edge */
+.playing-card-shadow {
+  box-shadow:
+    0 2px 0 #DDD3C2,
+    0 10px 22px -6px rgba(4, 8, 18, 0.55),
+    0 2px 6px rgba(4, 8, 18, 0.35);
+}
+
+.playing-card-selected-shadow {
+  box-shadow:
+    0 3px 0 #D8A636,
+    0 18px 30px -8px rgba(4, 8, 18, 0.72),
+    0 0 0 2px #E6B84C;
+}
+
+.joker-card-shadow {
+  box-shadow:
+    0 2px 0 #B98B2B,
+    0 12px 24px -6px rgba(4, 8, 18, 0.65),
+    0 0 0 1px rgba(230, 184, 76, 0.55);
+}
+
+/* Card animations (compositor-only: transform & opacity) */
+@keyframes cardDealIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -26px, 0) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes cardPlayLaunch {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, -14px, 0) scale(1.03);
+  }
+  32% {
+    opacity: 1;
+    transform: translate3d(0, -110px, 0) scale(1.06);
+  }
+  75% {
+    opacity: 1;
+    transform: translate3d(0, -110px, 0) scale(1.04);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -140px, 0) scale(0.94);
+  }
+}
+
+@keyframes cardDiscardOut {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, -10px, 0) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(42px, 36px, 0) rotate(8deg) scale(0.9);
+  }
+}
+
+@keyframes playedBannerPop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.94);
+  }
+  18% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1.02);
+  }
+  78% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -18px, 0) scale(0.98);
+  }
+}
+
+@keyframes jokerBankGlow {
+  0% {
+    transform: scale(0.86);
+    opacity: 0.4;
+  }
+  55% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes jokerShatterShake {
+  0% { transform: translate3d(0, 0, 0) scale(1); opacity: 1; }
+  18% { transform: translate3d(-8px, -2px, 0) rotate(-4deg); }
+  36% { transform: translate3d(8px, 2px, 0) rotate(4deg); }
+  54% { transform: translate3d(-6px, -1px, 0) rotate(-2deg); }
+  72% { transform: translate3d(5px, 1px, 0) scale(0.95); opacity: 0.7; }
+  100% { transform: translate3d(0, 0, 0) scale(0.85); opacity: 0; }
+}
+
+@keyframes modalRise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes cardFloatSubtle {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+.animate-card-deal {
+  animation: cardDealIn 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-card-play {
+  animation: cardPlayLaunch 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-card-discard {
+  animation: cardDiscardOut 280ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.animate-played-banner {
+  animation: playedBannerPop 1250ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-joker-bank {
+  animation: jokerBankGlow 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-joker-shatter {
+  animation: jokerShatterShake 460ms cubic-bezier(0.36, 0.07, 0.19, 0.97) forwards;
+}
+
+.animate-modal-rise {
+  animation: modalRise 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-card-deal,
+  .animate-card-play,
+  .animate-card-discard,
+  .animate-played-banner,
+  .animate-joker-bank,
+  .animate-joker-shatter,
+  .animate-modal-rise {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+/* Crisp custom scrollbars for drawers */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #0B1221;
+}
+::-webkit-scrollbar-thumb {
+  background: #24334F;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #33476D;
+}

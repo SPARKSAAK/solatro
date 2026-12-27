@@ -1,0 +1,6 @@
+{
+  "name": "Solatro",
+  "description": "A minimalist, tactile single-player poker solitaire game with Joker wildcards, escalating round targets, and a Bonus Shoppe.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
