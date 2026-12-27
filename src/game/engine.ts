@@ -6,12 +6,20 @@ import {
   BASE_ROUND_TARGET,
   BestStats,
   Card,
+  DuelPlayerState,
   EvaluatedHand,
   GameState,
   Inventory,
+  MatchConfig,
   MAX_SELECTED_CARDS,
   POCKET_POINTS_AMOUNT,
   RANKS,
+  RoundScoreRecord,
+  SABOTAGE_DISCARD_PENALTY,
+  SABOTAGE_TARGET_PENALTY,
+  SabotageKind,
+  SabotageNotice,
+  SEVEN_ROUND_LIMIT,
   SHOP_ITEMS,
   ShopItemId,
   SortMode,
@@ -194,7 +202,140 @@ export function drawToHandSize(
   return { state, drawnCardIds, jokerEvents };
 }
 
-export function createInitialTitleState(): GameState {
+export function generateRoomCode(rng: Rng = Math.random): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let suffix = '';
+  for (let i = 0; i < 4; i += 1) {
+    suffix += chars[Math.floor(rng() * chars.length)];
+  }
+  return `SLT-${suffix}`;
+}
+
+export function createDefaultMatchConfig(overrides?: Partial<MatchConfig>): MatchConfig {
+  return {
+    roomName: overrides?.roomName?.trim() || 'High-Stakes Table',
+    roomCode: overrides?.roomCode || generateRoomCode(),
+    sevenRoundMatch: Boolean(overrides?.sevenRoundMatch),
+    singleDeckDuel: Boolean(overrides?.singleDeckDuel),
+    opponentType: overrides?.opponentType ?? 'bot',
+  };
+}
+
+function createEmptyDuelPlayer(name: string, isBot: boolean): DuelPlayerState {
+  return {
+    name,
+    isBot,
+    roundScore: 0,
+    totalScore: 0,
+    excessPoints: 0,
+    inventory: createEmptyInventory(),
+    extraCardActive: false,
+    extraDiscardActive: false,
+    extraHandActive: false,
+    doubleScoreArmed: false,
+    shieldSavedThisRound: false,
+    playsLeft: BASE_PLAYS,
+    discardsLeft: BASE_DISCARDS,
+    hand: [],
+    bankedJoker: null,
+    selectedCardIds: [],
+    includeBankedJoker: false,
+    lastPlayedHand: null,
+    bestHandPlayed: null,
+    roundsCleared: 0,
+    handsPlayedTotal: 0,
+    jokersBankedTotal: 0,
+    jokersDestroyedTotal: 0,
+    sabotageCharges: 1,
+    sabotagesSent: 0,
+    sabotagesReceived: 0,
+    pendingTargetPenalty: 0,
+    pendingDiscardPenalty: 0,
+    busted: false,
+  };
+}
+
+function snapshotActivePlayer(state: GameState): DuelPlayerState {
+  const existing = state.players?.[state.activePlayerIndex];
+  return {
+    name: existing?.name ?? (state.activePlayerIndex === 0 ? 'Player 1' : 'Player 2'),
+    isBot: existing?.isBot ?? false,
+    roundScore: state.roundScore,
+    totalScore: state.totalScore,
+    excessPoints: state.excessPoints,
+    inventory: { ...state.inventory },
+    extraCardActive: state.extraCardActive,
+    extraDiscardActive: state.extraDiscardActive,
+    extraHandActive: state.extraHandActive,
+    doubleScoreArmed: state.doubleScoreArmed,
+    shieldSavedThisRound: state.shieldSavedThisRound,
+    playsLeft: state.playsLeft,
+    discardsLeft: state.discardsLeft,
+    hand: [...state.hand],
+    bankedJoker: state.bankedJoker,
+    selectedCardIds: [...state.selectedCardIds],
+    includeBankedJoker: state.includeBankedJoker,
+    lastPlayedHand: state.lastPlayedHand,
+    bestHandPlayed: state.bestHandPlayed ? { ...state.bestHandPlayed } : null,
+    roundsCleared: state.roundsCleared,
+    handsPlayedTotal: state.handsPlayedTotal,
+    jokersBankedTotal: state.jokersBankedTotal,
+    jokersDestroyedTotal: state.jokersDestroyedTotal,
+    sabotageCharges: state.sabotageCharges,
+    sabotagesSent: state.sabotagesSent,
+    sabotagesReceived: state.sabotagesReceived,
+    pendingTargetPenalty: state.pendingSabotageTargetPenalty,
+    pendingDiscardPenalty: state.pendingSabotageDiscardPenalty,
+    busted: existing?.busted ?? false,
+  };
+}
+
+function loadPlayerIntoState(state: GameState, index: 0 | 1, player: DuelPlayerState): GameState {
+  return {
+    ...state,
+    activePlayerIndex: index,
+    roundScore: player.roundScore,
+    totalScore: player.totalScore,
+    excessPoints: player.excessPoints,
+    inventory: { ...player.inventory },
+    extraCardActive: player.extraCardActive,
+    extraDiscardActive: player.extraDiscardActive,
+    extraHandActive: player.extraHandActive,
+    doubleScoreArmed: player.doubleScoreArmed,
+    shieldSavedThisRound: player.shieldSavedThisRound,
+    playsLeft: player.playsLeft,
+    discardsLeft: player.discardsLeft,
+    hand: [...player.hand],
+    bankedJoker: player.bankedJoker,
+    selectedCardIds: [...player.selectedCardIds],
+    includeBankedJoker: player.includeBankedJoker,
+    lastPlayedHand: player.lastPlayedHand,
+    bestHandPlayed: player.bestHandPlayed ? { ...player.bestHandPlayed } : null,
+    roundsCleared: player.roundsCleared,
+    handsPlayedTotal: player.handsPlayedTotal,
+    jokersBankedTotal: player.jokersBankedTotal,
+    jokersDestroyedTotal: player.jokersDestroyedTotal,
+    sabotageCharges: player.sabotageCharges,
+    sabotagesSent: player.sabotagesSent,
+    sabotagesReceived: player.sabotagesReceived,
+    pendingSabotageTargetPenalty: player.pendingTargetPenalty,
+    pendingSabotageDiscardPenalty: player.pendingDiscardPenalty,
+  };
+}
+
+export function createInitialTitleState(configOverrides?: Partial<MatchConfig>): GameState {
+  const config = createDefaultMatchConfig(configOverrides);
+  const maxRounds = config.sevenRoundMatch ? SEVEN_ROUND_LIMIT : null;
+  const players: [DuelPlayerState, DuelPlayerState] | null = config.singleDeckDuel
+    ? [
+        createEmptyDuelPlayer('Player 1', false),
+        createEmptyDuelPlayer(
+          config.opponentType === 'bot' ? 'Rival Bot' : 'Player 2',
+          config.opponentType === 'bot'
+        ),
+      ]
+    : null;
+
   return {
     phase: 'title',
     round: 1,
@@ -202,6 +343,18 @@ export function createInitialTitleState(): GameState {
     roundScore: 0,
     totalScore: 0,
     excessPoints: 0,
+    config,
+    maxRounds,
+    outcome: null,
+    activePlayerIndex: 0,
+    players,
+    sabotageCharges: config.singleDeckDuel ? 1 : 0,
+    sabotagesSent: 0,
+    sabotagesReceived: 0,
+    pendingSabotageTargetPenalty: 0,
+    pendingSabotageDiscardPenalty: 0,
+    lastSabotage: null,
+    roundHistory: [],
     inventory: createEmptyInventory(),
     extraCardActive: false,
     extraDiscardActive: false,
@@ -228,12 +381,15 @@ export function createInitialTitleState(): GameState {
   };
 }
 
-export function startNewRun(rng: Rng = Math.random): {
+export function startNewRun(
+  rng: Rng = Math.random,
+  configOverrides?: Partial<MatchConfig>
+): {
   state: GameState;
   drawnCardIds: string[];
   jokerEvents: TableEvent['kind'][];
 } {
-  const base = createInitialTitleState();
+  const base = createInitialTitleState(configOverrides);
   base.phase = 'playing';
   base.deck = shuffleCards(createDeck(null), rng);
   return drawToHandSize(base, rng);
@@ -404,26 +560,81 @@ export function activateBonusItem(
   return { state: next, drawnCardIds: [], jokerEvents: [] };
 }
 
+function upsertRoundHistory(
+  history: RoundScoreRecord[],
+  round: number,
+  target: number,
+  playerIndex: 0 | 1,
+  score: number,
+  cleared: boolean
+): RoundScoreRecord[] {
+  const next = [...history];
+  const idx = next.findIndex((r) => r.round === round);
+  if (idx === -1) {
+    next.push({
+      round,
+      target,
+      player1Score: playerIndex === 0 ? score : 0,
+      player2Score: playerIndex === 1 ? score : undefined,
+      cleared,
+    });
+  } else {
+    const existing = next[idx];
+    next[idx] = {
+      ...existing,
+      target: Math.max(existing.target, target),
+      player1Score: playerIndex === 0 ? score : existing.player1Score,
+      player2Score: playerIndex === 1 ? score : existing.player2Score,
+      cleared: playerIndex === 0 ? cleared : existing.cleared && cleared,
+    };
+  }
+  return next;
+}
+
+export function determineDuelOutcome(p1: DuelPlayerState, p2: DuelPlayerState): GameState['outcome'] {
+  if (p1.busted && !p2.busted) return 'duel_loss';
+  if (!p1.busted && p2.busted) return 'duel_win';
+  if (p1.totalScore > p2.totalScore) return 'duel_win';
+  if (p2.totalScore > p1.totalScore) return 'duel_loss';
+  if (p1.roundsCleared > p2.roundsCleared) return 'duel_win';
+  if (p2.roundsCleared > p1.roundsCleared) return 'duel_loss';
+  const p1Best = p1.bestHandPlayed?.points ?? 0;
+  const p2Best = p2.bestHandPlayed?.points ?? 0;
+  if (p1Best > p2Best) return 'duel_win';
+  if (p2Best > p1Best) return 'duel_loss';
+  return 'duel_draw';
+}
+
 export function resolveEndOfRound(inputState: GameState): GameState {
-  const state: GameState = {
+  let state: GameState = {
     ...inputState,
     inventory: { ...inputState.inventory },
+    players: inputState.players
+      ? [{ ...inputState.players[0] }, { ...inputState.players[1] }]
+      : null,
+    roundHistory: [...inputState.roundHistory],
     // Leaving Double Score armed without playing a hand preserves it disarmed in inventory.
     doubleScoreArmed: false,
     // One-round boosts expire when the round ends.
     extraCardActive: false,
     extraDiscardActive: false,
     extraHandActive: false,
+    selectedCardIds: [],
+    includeBankedJoker: false,
   };
+
+  let clearedRound = false;
+  let busted = false;
 
   if (state.roundScore >= state.roundTarget) {
     const excess = Math.max(0, state.roundScore - state.roundTarget);
-    state.phase = 'shop';
+    clearedRound = true;
     state.excessPoints = excess;
     state.roundsCleared += 1;
     state.shieldSavedThisRound = false;
-    state.selectedCardIds = [];
-    state.includeBankedJoker = false;
+    if (state.players && excess >= 25 && state.sabotageCharges < 3) {
+      state.sabotageCharges += 1;
+    }
     state.lastEvent = nextEvent(
       state,
       'round_cleared',
@@ -432,32 +643,282 @@ export function resolveEndOfRound(inputState: GameState): GameState {
         ? `You earned ${excess} excess points for the Bonus Shoppe.`
         : 'Target met exactly. No excess points this round.'
     );
-    return state;
-  }
-
-  // Missed the target
-  if (state.inventory.shield) {
+  } else if (state.inventory.shield) {
     state.inventory.shield = false;
-    state.phase = 'shop';
+    clearedRound = true;
     state.excessPoints = 0;
     state.roundsCleared += 1;
     state.shieldSavedThisRound = true;
-    state.selectedCardIds = [];
-    state.includeBankedJoker = false;
     state.lastEvent = nextEvent(
       state,
       'shield_saved',
       'Shield saved your run',
       `Target missed by ${state.roundTarget - state.roundScore}. Shield broke to advance.`
     );
+  } else {
+    busted = true;
+    state.excessPoints = 0;
+  }
+
+  state.roundHistory = upsertRoundHistory(
+    state.roundHistory,
+    state.round,
+    state.roundTarget,
+    state.activePlayerIndex,
+    state.roundScore,
+    clearedRound
+  );
+
+  // Solo mode (Endless or 7-Round Match)
+  if (!state.players) {
+    if (busted) {
+      state.phase = 'gameover';
+      state.outcome = 'bust';
+      return state;
+    }
+    if (state.maxRounds !== null && state.round >= state.maxRounds) {
+      state.phase = 'gameover';
+      state.outcome = 'victory';
+      state.lastEvent = nextEvent(
+        state,
+        'round_cleared',
+        '7-Round Match Complete!',
+        `Cleared all ${state.maxRounds} rounds with ${state.totalScore} total points.`
+      );
+      return state;
+    }
+    state.phase = 'shop';
     return state;
   }
 
-  state.phase = 'gameover';
-  state.excessPoints = 0;
-  state.selectedCardIds = [];
-  state.includeBankedJoker = false;
+  // Single-Deck 2-Player Duel mode
+  const snap = snapshotActivePlayer(state);
+  snap.busted = busted;
+  const players: [DuelPlayerState, DuelPlayerState] = [
+    state.activePlayerIndex === 0 ? snap : { ...state.players[0] },
+    state.activePlayerIndex === 1 ? snap : { ...state.players[1] },
+  ];
+  state.players = players;
+
+  if (state.activePlayerIndex === 0) {
+    // Player 1 finished Round R; move to Player 2's turn on the SAME remaining shared deck
+    state.phase = 'handoff';
+    return state;
+  }
+
+  // Player 2 finished Round R — check end-of-duel conditions
+  const matchLimitReached = state.maxRounds !== null && state.round >= state.maxRounds;
+  if (matchLimitReached || players[0].busted || players[1].busted) {
+    state = loadPlayerIntoState(state, 0, players[0]);
+    state.players = players;
+    state.roundTarget = getRoundTarget(state.round);
+    state.phase = 'gameover';
+    state.outcome = determineDuelOutcome(players[0], players[1]);
+    return state;
+  }
+
+  // Continue Duel: Player 1 visits Bonus Shoppe before next round
+  state = loadPlayerIntoState(state, 0, players[0]);
+  state.players = players;
+  state.roundTarget = getRoundTarget(state.round);
+  state.phase = 'shop';
   return state;
+}
+
+/**
+ * Applies a Sabotage charge against the opponent in Single-Deck 2-Player Duel.
+ * Returns null if not in duel mode or out of charges.
+ */
+export function applySabotage(
+  inputState: GameState,
+  kind: SabotageKind = 'target_tax'
+): { state: GameState; notice: SabotageNotice } | null {
+  if (!inputState.players || inputState.sabotageCharges <= 0) return null;
+  if (inputState.phase !== 'playing') return null;
+
+  const senderIdx = inputState.activePlayerIndex;
+  const targetIdx: 0 | 1 = senderIdx === 0 ? 1 : 0;
+  const senderName = inputState.players[senderIdx].name;
+  const targetName = inputState.players[targetIdx].name;
+
+  const players: [DuelPlayerState, DuelPlayerState] = [
+    { ...inputState.players[0] },
+    { ...inputState.players[1] },
+  ];
+
+  const effectLabel =
+    kind === 'target_tax'
+      ? `+${SABOTAGE_TARGET_PENALTY} Target`
+      : `−${SABOTAGE_DISCARD_PENALTY} Discard`;
+  const detail =
+    kind === 'target_tax'
+      ? `${senderName} raised ${targetName}'s next round target by +${SABOTAGE_TARGET_PENALTY}.`
+      : `${senderName} stripped ${SABOTAGE_DISCARD_PENALTY} discard from ${targetName}'s next turn.`;
+
+  if (kind === 'target_tax') {
+    players[targetIdx].pendingTargetPenalty += SABOTAGE_TARGET_PENALTY;
+  } else {
+    players[targetIdx].pendingDiscardPenalty = Math.min(
+      BASE_DISCARDS - 1,
+      players[targetIdx].pendingDiscardPenalty + SABOTAGE_DISCARD_PENALTY
+    );
+  }
+
+  players[senderIdx].sabotageCharges -= 1;
+  players[senderIdx].sabotagesSent += 1;
+  players[targetIdx].sabotagesReceived += 1;
+
+  const state: GameState = {
+    ...inputState,
+    players,
+    sabotageCharges: players[senderIdx].sabotageCharges,
+    sabotagesSent: players[senderIdx].sabotagesSent,
+    eventCounter: inputState.eventCounter + 1,
+  };
+
+  const notice: SabotageNotice = {
+    id: state.eventCounter,
+    kind,
+    sender: senderName,
+    target: targetName,
+    effectLabel,
+    detail,
+    incoming: players[targetIdx].isBot === false && players[senderIdx].isBot === true,
+  };
+
+  state.lastSabotage = notice;
+  state.lastEvent = {
+    id: state.eventCounter,
+    kind: 'sabotage_applied',
+    title: 'Sabotage Applied',
+    detail,
+  };
+
+  return { state, notice };
+}
+
+/**
+ * Transitions from the Duel handoff state into Player 2's turn using the SAME shared deck.
+ */
+export function startPlayer2Turn(
+  inputState: GameState,
+  rng: Rng = Math.random
+): {
+  state: GameState;
+  drawnCardIds: string[];
+  jokerEvents: TableEvent['kind'][];
+} {
+  if (!inputState.players) {
+    return { state: inputState, drawnCardIds: [], jokerEvents: [] };
+  }
+  const p2 = { ...inputState.players[1] };
+  const targetPenalty = p2.pendingTargetPenalty;
+  const discardPenalty = p2.pendingDiscardPenalty;
+  p2.pendingTargetPenalty = 0;
+  p2.pendingDiscardPenalty = 0;
+  p2.roundScore = 0;
+  p2.excessPoints = 0;
+  p2.playsLeft = BASE_PLAYS;
+  p2.discardsLeft = Math.max(1, BASE_DISCARDS - discardPenalty);
+  p2.extraCardActive = false;
+  p2.extraDiscardActive = false;
+  p2.extraHandActive = false;
+  p2.doubleScoreArmed = false;
+  p2.shieldSavedThisRound = false;
+  p2.hand = [];
+  p2.selectedCardIds = [];
+  p2.includeBankedJoker = false;
+
+  const players: [DuelPlayerState, DuelPlayerState] = [{ ...inputState.players[0] }, p2];
+  const base = loadPlayerIntoState(
+    {
+      ...inputState,
+      players,
+      phase: 'playing',
+      roundTarget: getRoundTarget(inputState.round) + targetPenalty,
+      lastEvent: null,
+    },
+    1,
+    p2
+  );
+
+  // Draws from the remaining shared deck (reshuffling discardPile only when empty)
+  return drawToHandSize(base, rng);
+}
+
+/** Picks the best 5-card (or smaller) subset from a hand to maximize poker score. */
+function findBestPlayIndices(hand: Card[]): number[] {
+  const n = hand.length;
+  if (n === 0) return [];
+  if (n <= MAX_SELECTED_CARDS) return hand.map((_, i) => i);
+
+  let bestIndices = [0, 1, 2, 3, 4];
+  let bestScore = -1;
+  let bestTie = -1;
+
+  for (let a = 0; a < n - 4; a += 1) {
+    for (let b = a + 1; b < n - 3; b += 1) {
+      for (let c = b + 1; c < n - 2; c += 1) {
+        for (let d = c + 1; d < n - 1; d += 1) {
+          for (let e = d + 1; e < n; e += 1) {
+            const evalRes = evaluatePokerHand([hand[a], hand[b], hand[c], hand[d], hand[e]]);
+            if (!evalRes) continue;
+            if (
+              evalRes.points > bestScore ||
+              (evalRes.points === bestScore && evalRes.tieBreaker > bestTie)
+            ) {
+              bestScore = evalRes.points;
+              bestTie = evalRes.tieBreaker;
+              bestIndices = [a, b, c, d, e];
+            }
+          }
+        }
+      }
+    }
+  }
+  return bestIndices;
+}
+
+/**
+ * Plays out Rival Bot's entire round on the shared Single-Deck 2-Player Duel deck.
+ * Optionally fires a Sabotage against Player 1 when it holds a charge.
+ */
+export function runBotDuelRound(
+  inputState: GameState,
+  rng: Rng = Math.random
+): { state: GameState; sabotageNotice: SabotageNotice | null } {
+  let { state } = startPlayer2Turn(inputState, rng);
+  let sabotageNotice: SabotageNotice | null = null;
+
+  const p1AlreadyBusted = Boolean(state.players?.[0].busted);
+  const isFinalRound = state.maxRounds !== null && state.round >= state.maxRounds;
+
+  // Bot uses a sabotage charge tactically when another round is expected (75% chance)
+  if (!p1AlreadyBusted && !isFinalRound && state.sabotageCharges > 0 && rng() < 0.75) {
+    const sabKind: SabotageKind = rng() < 0.55 ? 'target_tax' : 'discard_snatch';
+    const sabRes = applySabotage(state, sabKind);
+    if (sabRes) {
+      state = sabRes.state;
+      sabotageNotice = sabRes.notice;
+    }
+  }
+
+  let safety = 0;
+  while (state.phase === 'playing' && state.activePlayerIndex === 1 && state.playsLeft > 0 && safety < 5) {
+    safety += 1;
+    const indices = findBestPlayIndices(state.hand);
+    if (indices.length === 0) break;
+    state = {
+      ...state,
+      selectedCardIds: indices.map((i) => state.hand[i].id),
+      includeBankedJoker: Boolean(state.bankedJoker && indices.length < MAX_SELECTED_CARDS),
+    };
+    const res = applyPlayHand(state, rng);
+    if (!res) break;
+    state = res.state;
+  }
+
+  return { state, sabotageNotice };
 }
 
 export function applyPlayHand(
@@ -618,7 +1079,14 @@ export function purchaseShopItem(inputState: GameState, itemId: ShopItemId): Gam
       ...inputState.inventory,
       [itemId]: true,
     },
+    players: inputState.players
+      ? [{ ...inputState.players[0] }, { ...inputState.players[1] }]
+      : null,
   };
+
+  if (state.players && state.activePlayerIndex === 0) {
+    state.players[0] = snapshotActivePlayer(state);
+  }
 
   state.lastEvent = nextEvent(
     state,
@@ -639,17 +1107,58 @@ export function startNextRound(
   jokerEvents: TableEvent['kind'][];
 } {
   const nextRound = inputState.round + 1;
-  const heldJokerIndex = inputState.bankedJoker ? inputState.bankedJoker.jokerIndex : null;
-  const freshDeck = shuffleCards(createDeck(heldJokerIndex), rng);
+  const p1Joker = inputState.bankedJoker ? inputState.bankedJoker.jokerIndex : null;
+  const p2Joker = inputState.players?.[1]?.bankedJoker?.jokerIndex ?? null;
+
+  let freshDeck = createDeck(p1Joker);
+  if (p2Joker && p2Joker !== p1Joker) {
+    freshDeck = freshDeck.filter((c) => !(c.isJoker && c.jokerIndex === p2Joker));
+  }
+  freshDeck = shuffleCards(freshDeck, rng);
+
+  const p1TargetPenalty = inputState.players
+    ? inputState.players[0].pendingTargetPenalty
+    : inputState.pendingSabotageTargetPenalty;
+  const p1DiscardPenalty = inputState.players
+    ? inputState.players[0].pendingDiscardPenalty
+    : inputState.pendingSabotageDiscardPenalty;
+
+  const nextPlayers: [DuelPlayerState, DuelPlayerState] | null = inputState.players
+    ? [
+        {
+          ...inputState.players[0],
+          inventory: { ...inputState.inventory },
+          excessPoints: 0,
+          roundScore: 0,
+          playsLeft: BASE_PLAYS,
+          discardsLeft: Math.max(1, BASE_DISCARDS - p1DiscardPenalty),
+          pendingTargetPenalty: 0,
+          pendingDiscardPenalty: 0,
+          extraCardActive: false,
+          extraDiscardActive: false,
+          extraHandActive: false,
+          doubleScoreArmed: false,
+          shieldSavedThisRound: false,
+          hand: [],
+          selectedCardIds: [],
+          includeBankedJoker: false,
+        },
+        { ...inputState.players[1] },
+      ]
+    : null;
 
   const base: GameState = {
     ...inputState,
     phase: 'playing',
+    activePlayerIndex: 0,
+    players: nextPlayers,
     round: nextRound,
-    roundTarget: getRoundTarget(nextRound),
+    roundTarget: getRoundTarget(nextRound) + p1TargetPenalty,
     roundScore: 0,
     // Unspent excess points expire between rounds
     excessPoints: 0,
+    pendingSabotageTargetPenalty: 0,
+    pendingSabotageDiscardPenalty: 0,
     // Held unactivated inventory persists across rounds; one-round boosts start inactive.
     inventory: { ...inputState.inventory },
     extraCardActive: false,
@@ -658,7 +1167,7 @@ export function startNextRound(
     doubleScoreArmed: false,
     shieldSavedThisRound: false,
     playsLeft: BASE_PLAYS,
-    discardsLeft: BASE_DISCARDS,
+    discardsLeft: Math.max(1, BASE_DISCARDS - p1DiscardPenalty),
     deck: freshDeck,
     hand: [],
     discardPile: [],

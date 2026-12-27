@@ -169,45 +169,197 @@
   }
 }
 
+@keyframes sabotageBannerIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, -20px, 0) scale(0.94);
+  }
+  58% {
+    opacity: 1;
+    transform: translate3d(-50%, 3px, 0) scale(1.015);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+}
+
+@keyframes sabotageSheen {
+  0% {
+    transform: translate3d(-130%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translate3d(260%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+@keyframes sabotageProgressDrain {
+  0% {
+    transform: scaleX(1);
+  }
+  100% {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes sabotagePulseShake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  20% { transform: translate3d(-4px, 0, 0); }
+  45% { transform: translate3d(4px, 0, 0); }
+  70% { transform: translate3d(-2px, 0, 0); }
+}
+
 .animate-card-deal {
-  animation: cardDealIn 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: cardDealIn 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
 }
 
 .animate-card-play {
-  animation: cardPlayLaunch 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: cardPlayLaunch 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
 }
 
 .animate-card-discard {
-  animation: cardDiscardOut 280ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: cardDiscardOut 280ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  }
 }
 
 .animate-played-banner {
-  animation: playedBannerPop 1250ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: playedBannerPop 1250ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
 }
 
 .animate-joker-bank {
-  animation: jokerBankGlow 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: jokerBankGlow 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
 }
 
 .animate-joker-shatter {
-  animation: jokerShatterShake 460ms cubic-bezier(0.36, 0.07, 0.19, 0.97) forwards;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: jokerShatterShake 460ms cubic-bezier(0.36, 0.07, 0.19, 0.97) forwards;
+  }
 }
 
 .animate-modal-rise {
-  animation: modalRise 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: modalRise 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .animate-card-deal,
-  .animate-card-play,
-  .animate-card-discard,
-  .animate-played-banner,
-  .animate-joker-bank,
-  .animate-joker-shatter,
-  .animate-modal-rise {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
+.animate-sabotage-banner {
+  animation: sabotageBannerIn 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation-name: none;
+    transform: translate3d(-50%, 0, 0);
   }
+}
+
+.animate-sabotage-sheen {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: sabotageSheen 950ms cubic-bezier(0.16, 1, 0.3, 1) 120ms both;
+  }
+}
+
+.animate-sabotage-drain {
+  transform-origin: left center;
+  animation: sabotageProgressDrain 3800ms linear forwards;
+}
+
+.animate-sabotage-drain-paused {
+  animation-play-state: paused;
+}
+
+.animate-sabotage-shake {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: sabotagePulseShake 360ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
+  }
+}
+
+/* Native modal dialog scroll containment & backdrop */
+dialog.solatro-dialog {
+  margin: auto;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  max-width: min(94vw, 34rem);
+  width: 100%;
+  color: inherit;
+  overflow: visible;
+}
+
+dialog.solatro-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.solatro-dialog::backdrop {
+  background: rgba(5, 10, 20, 0.78);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+dialog.solatro-dialog[open] > div {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: modalRise 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+}
+
+/* Accessible cross-browser toggle switch styling */
+.solatro-switch {
+  accent-color: #E6B84C;
+}
+
+.solatro-switch:focus-visible {
+  outline: 2px solid #E6B84C;
+  outline-offset: 3px;
+}
+
+/* Custom checkbox-to-switch track fallback for browsers lacking native [switch] */
+.solatro-switch-track {
+  position: relative;
+  width: 44px;
+  height: 24px;
+  border-radius: 9999px;
+  background-color: #0D1526;
+  border: 1px solid #32466B;
+  transition: background-color 160ms ease, border-color 160ms ease;
+  flex-shrink: 0;
+}
+
+.solatro-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background-color: #9FB0CB;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), background-color 160ms ease;
+}
+
+input:checked + .solatro-switch-track {
+  background-color: #E6B84C;
+  border-color: #F0C764;
+}
+
+input:checked + .solatro-switch-track .solatro-switch-thumb {
+  transform: translate3d(20px, 0, 0);
+  background-color: #0B1221;
+}
+
+input:focus-visible + .solatro-switch-track {
+  outline: 2px solid #FBF8F1;
+  outline-offset: 2px;
 }
 
 /* Crisp custom scrollbars for drawers */

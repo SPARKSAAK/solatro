@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Sparkles, X } from 'lucide-react';
+import { ArrowRight, ShieldAlert, Sparkles, Swords, X, Zap } from 'lucide-react';
 import { BonusRow } from './components/BonusRow';
 import { GameOverModal } from './components/GameOverModal';
 import { CardBack, PlayingCard } from './components/PlayingCard';
+import { RoomModal } from './components/RoomModal';
+import { SabotageToast } from './components/SabotageToast';
 import { ScoringDrawer } from './components/ScoringDrawer';
 import { ShopView } from './components/ShopView';
 import { TableHUD } from './components/TableHUD';
@@ -12,8 +14,10 @@ import {
   activateBonusItem,
   applyDiscard,
   applyPlayHand,
+  applySabotage,
   changeSortMode,
   clearSelection,
+  createDefaultMatchConfig,
   createInitialTitleState,
   finishRoundEarly,
   getEffectiveHandSize,
@@ -22,9 +26,11 @@ import {
   getLiveHandPreview,
   loadBestStats,
   purchaseShopItem,
+  runBotDuelRound,
   saveBestStats,
   startNewRun,
   startNextRound,
+  startPlayer2Turn,
   toggleBankedJokerSelection,
   toggleCardSelection,
   toggleDoubleScore,
@@ -34,7 +40,10 @@ import {
   Card,
   formatWildAssignment,
   GameState,
+  MatchConfig,
   MAX_SELECTED_CARDS,
+  SabotageKind,
+  SabotageNotice,
   ShopItemId,
   TableEvent,
 } from './game/types';
@@ -49,10 +58,12 @@ interface PlayAnimationBatch {
 }
 
 export default function App() {
+  const [matchConfig, setMatchConfig] = useState<MatchConfig>(() => createDefaultMatchConfig());
   const [gameState, setGameState] = useState<GameState>(() => createInitialTitleState());
   const [bestStats, setBestStats] = useState<BestStats>(() => loadBestStats());
   const [rulesOpen, setRulesOpen] = useState(false);
-  const [muted, setMuted] = useState(false);
+  const [roomModalOpen, setRoomModalOpen] = useState(false);
+  const [muted, setMuted] = useState(() => sound.isMuted());
 
   // Visual animation state (transient, compositor-only)
   const [dealAnimIds, setDealAnimIds] = useState<Set<string>>(new Set());
@@ -60,6 +71,8 @@ export default function App() {
   const [playBatch, setPlayBatch] = useState<PlayAnimationBatch | null>(null);
   const [jokerAnim, setJokerAnim] = useState<'banked' | 'destroyed' | null>(null);
   const [toast, setToast] = useState<TableEvent | null>(null);
+  const [sabotageToast, setSabotageToast] = useState<SabotageNotice | null>(null);
+  const [sabotageShake, setSabotageShake] = useState(false);
   const [isAnimatingAction, setIsAnimatingAction] = useState(false);
 
   const timersRef = useRef<number[]>([]);
@@ -127,32 +140,62 @@ export default function App() {
     [scheduleTimer, showToast]
   );
 
-  const handleStartNewRun = useCallback((options?: { silent?: boolean }) => {
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
-    timersRef.current.forEach((id) => window.clearTimeout(id));
-    timersRef.current = [];
-    setDiscardingIds(new Set());
-    setPlayBatch(null);
-    setIsAnimatingAction(false);
-    setToast(null);
-    setRulesOpen(false);
-
-    const { state, drawnCardIds, jokerEvents } = startNewRun();
-    setGameState(state);
-    triggerDealAnim(drawnCardIds);
-    if (!options?.silent) {
-      handleJokerEvents(jokerEvents, state.lastEvent);
-      if (jokerEvents.length === 0) {
-        sound.select(true);
+  const triggerSabotageToast = useCallback(
+    (notice: SabotageNotice) => {
+      sound.sabotageSnap();
+      setSabotageToast(notice);
+      if (notice.incoming) {
+        setSabotageShake(true);
+        scheduleTimer(() => setSabotageShake(false), 420);
       }
-    } else if (jokerEvents.length > 0) {
-      setJokerAnim(jokerEvents.includes('joker_destroyed') ? 'destroyed' : 'banked');
-      showToast(state.lastEvent, 2800);
-      scheduleTimer(() => setJokerAnim(null), 460);
-    }
-  }, [handleJokerEvents, scheduleTimer, showToast, triggerDealAnim]);
+    },
+    [scheduleTimer]
+  );
+
+  const handleStartNewRun = useCallback(
+    (options?: { silent?: boolean; config?: MatchConfig }) => {
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      timersRef.current.forEach((id) => window.clearTimeout(id));
+      timersRef.current = [];
+      setDiscardingIds(new Set());
+      setPlayBatch(null);
+      setIsAnimatingAction(false);
+      setToast(null);
+      setSabotageToast(null);
+      setSabotageShake(false);
+      setRulesOpen(false);
+      setRoomModalOpen(false);
+
+      const effectiveConfig = options?.config ?? matchConfig;
+      if (options?.config) {
+        setMatchConfig(options.config);
+      }
+
+      const { state, drawnCardIds, jokerEvents } = startNewRun(Math.random, effectiveConfig);
+      setGameState(state);
+      triggerDealAnim(drawnCardIds);
+      if (!options?.silent) {
+        handleJokerEvents(jokerEvents, state.lastEvent);
+        if (jokerEvents.length === 0) {
+          sound.cardFlip(1.08);
+        }
+      } else if (jokerEvents.length > 0) {
+        setJokerAnim(jokerEvents.includes('joker_destroyed') ? 'destroyed' : 'banked');
+        showToast(state.lastEvent, 2800);
+        scheduleTimer(() => setJokerAnim(null), 460);
+      }
+    },
+    [handleJokerEvents, matchConfig, scheduleTimer, showToast, triggerDealAnim]
+  );
+
+  const handleCreateRoom = useCallback(
+    (config: MatchConfig) => {
+      handleStartNewRun({ config });
+    },
+    [handleStartNewRun]
+  );
 
   // Support ?autostart=1 to jump directly into active gameplay
   const autostartHandledRef = useRef(false);
@@ -167,7 +210,7 @@ export default function App() {
 
   // Enter / Space on Title screen starts the game
   useEffect(() => {
-    if (gameState.phase !== 'title' || rulesOpen) return;
+    if (gameState.phase !== 'title' || rulesOpen || roomModalOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
@@ -176,7 +219,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [gameState.phase, rulesOpen, handleStartNewRun]);
+  }, [gameState.phase, rulesOpen, roomModalOpen, handleStartNewRun]);
 
   // Save best stats when run ends
   useEffect(() => {
@@ -264,7 +307,13 @@ export default function App() {
       } else {
         setBestStats(saveBestStats(result.state));
         if (result.state.phase === 'gameover') {
-          sound.gameOver();
+          setSabotageToast(null);
+          if (result.state.outcome === 'victory' || result.state.outcome === 'duel_win') {
+            sound.roundClear();
+            sound.jokerChime();
+          } else {
+            sound.gameOver();
+          }
         } else if (result.state.shieldSavedThisRound) {
           sound.shieldSave();
           showToast(result.state.lastEvent, 3200);
@@ -380,9 +429,49 @@ export default function App() {
     setMuted(nextMuted);
   }, []);
 
+  const handleApplySabotage = useCallback(
+    (kind: SabotageKind) => {
+      if (isAnimatingAction || gameState.phase !== 'playing') return;
+      const result = applySabotage(gameState, kind);
+      if (!result) return;
+      setGameState(result.state);
+      triggerSabotageToast(result.notice);
+    },
+    [gameState, isAnimatingAction, triggerSabotageToast]
+  );
+
+  const handleContinueHandoff = useCallback(() => {
+    if (gameState.phase !== 'handoff' || !gameState.players) return;
+    if (gameState.players[1].isBot) {
+      const botRes = runBotDuelRound(gameState);
+      setGameState(botRes.state);
+      if (botRes.state.phase === 'gameover') {
+        setSabotageToast(null);
+        if (botRes.state.outcome === 'duel_win') {
+          sound.roundClear();
+        } else {
+          sound.gameOver();
+        }
+      } else if (botRes.sabotageNotice) {
+        triggerSabotageToast(botRes.sabotageNotice);
+      } else {
+        sound.roundClear();
+      }
+      return;
+    }
+
+    const res = startPlayer2Turn(gameState);
+    setGameState(res.state);
+    triggerDealAnim(res.drawnCardIds);
+    handleJokerEvents(res.jokerEvents, res.state.lastEvent);
+    if (res.jokerEvents.length === 0) {
+      sound.cardFlip(1.06);
+    }
+  }, [gameState, handleJokerEvents, triggerDealAnim, triggerSabotageToast]);
+
   // Keyboard shortcuts during play: Enter plays selected hand, Escape clears selection
   useEffect(() => {
-    if (gameState.phase !== 'playing' || rulesOpen) return;
+    if (gameState.phase !== 'playing' || rulesOpen || roomModalOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && selectedCount > 0) {
         setGameState((prev) => clearSelection(prev));
@@ -393,17 +482,26 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [gameState.phase, gameState.playsLeft, handlePlayHand, rulesOpen, selectedCount]);
+  }, [gameState.phase, gameState.playsLeft, handlePlayHand, rulesOpen, roomModalOpen, selectedCount]);
 
   if (gameState.phase === 'title') {
     return (
       <>
         <TitleScreen
           onStart={() => handleStartNewRun()}
+          onOpenRoom={() => setRoomModalOpen(true)}
           onOpenRules={() => setRulesOpen(true)}
           bestStats={bestStats}
+          muted={muted}
+          onToggleMute={handleToggleMute}
         />
         <ScoringDrawer open={rulesOpen} onClose={() => setRulesOpen(false)} />
+        <RoomModal
+          open={roomModalOpen}
+          initialConfig={matchConfig}
+          onClose={() => setRoomModalOpen(false)}
+          onCreate={handleCreateRoom}
+        />
       </>
     );
   }
@@ -411,13 +509,55 @@ export default function App() {
   if (gameState.phase === 'shop') {
     return (
       <>
+        <SabotageToast notice={sabotageToast} onDismiss={() => setSabotageToast(null)} />
         <ShopView
           state={gameState}
+          muted={muted}
+          onToggleMute={handleToggleMute}
           onPurchase={handlePurchase}
           onContinue={handleStartNextRound}
         />
         <ScoringDrawer open={rulesOpen} onClose={() => setRulesOpen(false)} />
       </>
+    );
+  }
+
+  if (gameState.phase === 'handoff' && gameState.players) {
+    const p1 = gameState.players[0];
+    const p2 = gameState.players[1];
+    return (
+      <main className="min-h-screen w-full solatro-table-surface solatro-felt-grain flex flex-col items-center justify-center p-4 sm:p-6">
+        <SabotageToast notice={sabotageToast} onDismiss={() => setSabotageToast(null)} />
+        <div className="w-full max-w-md rounded-[18px] bg-[#152036] border border-[#E6B84C]/40 p-7 text-center shadow-[0_24px_60px_-14px_rgba(0,0,0,0.85)] animate-modal-rise">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#101829] border border-[#2C3F63] text-[11px] font-semibold text-[#F2D27E] tracking-wide uppercase">
+            <Swords className="w-3.5 h-3.5 text-[#E6B84C]" aria-hidden="true" />
+            <span>Single-Deck Duel · Round {gameState.round}{gameState.maxRounds ? `/${gameState.maxRounds}` : ''}</span>
+          </div>
+
+          <h1
+            className="text-[26px] font-extrabold text-[#FBF8F1] mt-3 tracking-tight"
+            style={{ fontFamily: 'var(--font-display)' }}
+          >
+            {p2.isBot ? 'Rival Bot’s Turn' : `Pass to ${p2.name}`}
+          </h1>
+
+          <p className="text-[13px] text-[#9FB0CB] mt-2 leading-relaxed tabular-nums">
+            {p1.name} scored <span className="text-[#F1EDE4] font-semibold">{p1.roundScore}</span> pts
+            {' '}({p1.busted ? 'Missed target' : 'Cleared'}).{' '}
+            <span className="text-[#E6B84C] font-semibold">{gameState.deck.length}</span> cards remain in the shared deck.
+          </p>
+
+          <button
+            type="button"
+            data-testid="continue-handoff-btn"
+            onClick={handleContinueHandoff}
+            className="mt-6 w-full inline-flex items-center justify-center gap-2 py-3 rounded-[10px] bg-[#E6B84C] text-[#0B1221] font-bold text-[15px] shadow-[0_3px_0_#B88A26] hover:bg-[#F0C764] active:translate-y-[1px] transition-all cursor-pointer"
+          >
+            <span>{p2.isBot ? 'Play Rival Bot Turn' : `Start ${p2.name}'s Turn`}</span>
+            <ArrowRight className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+      </main>
     );
   }
 
@@ -432,10 +572,13 @@ export default function App() {
 
   return (
     <div className="min-h-screen w-full solatro-table-surface solatro-felt-grain flex flex-col justify-between overflow-x-hidden">
+      <SabotageToast notice={sabotageToast} onDismiss={() => setSabotageToast(null)} />
+
       {/* Top Perimeter HUD */}
       <TableHUD
         state={gameState}
         muted={muted}
+        sabotageShake={sabotageShake}
         onToggleMute={handleToggleMute}
         onOpenRules={() => setRulesOpen(true)}
         onRestart={() => handleStartNewRun()}
@@ -778,6 +921,33 @@ export default function App() {
             </p>
 
             <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 w-full sm:w-auto">
+              {gameState.players && gameState.sabotageCharges > 0 && (
+                <div className="flex items-center gap-1.5 w-full sm:w-auto justify-center">
+                  <button
+                    type="button"
+                    disabled={isAnimatingAction}
+                    onClick={() => handleApplySabotage('target_tax')}
+                    data-testid="sabotage-target-btn"
+                    title="Raise opponent target by +15 points"
+                    className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-[10px] text-[12px] font-bold border bg-[#361A1D] border-[#C85A53]/70 text-[#F8D0CC] hover:bg-[#492226] hover:border-[#E06D65] transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E06D65]"
+                  >
+                    <ShieldAlert className="w-3.5 h-3.5 text-[#FF9B9B]" aria-hidden="true" />
+                    <span>Sabotage +15 Target</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isAnimatingAction}
+                    onClick={() => handleApplySabotage('discard_snatch')}
+                    data-testid="sabotage-discard-btn"
+                    title="Remove 1 discard from opponent next turn"
+                    className="inline-flex items-center gap-1 px-2.5 py-2.5 rounded-[10px] text-[12px] font-bold border bg-[#2E2216] border-[#E6B84C]/60 text-[#F2D27E] hover:bg-[#3D2D1C] transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C]"
+                  >
+                    <Zap className="w-3.5 h-3.5 text-[#E6B84C]" aria-hidden="true" />
+                    <span>−1 Discard</span>
+                  </button>
+                </div>
+              )}
+
               <button
                 type="button"
                 onClick={handleDiscard}
@@ -813,7 +983,15 @@ export default function App() {
                   data-testid="finish-round-btn"
                   className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-[10px] bg-[#1E2E4A] border border-[#E6B84C]/45 text-[#F2D27E] font-semibold text-[13px] hover:bg-[#24385A] transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B84C]"
                 >
-                  <span>Bonus Shoppe</span>
+                  <span>
+                    {gameState.players
+                      ? gameState.activePlayerIndex === 0
+                        ? 'End Turn'
+                        : 'Finish Round'
+                      : gameState.maxRounds !== null && gameState.round >= gameState.maxRounds
+                        ? 'Finish Match'
+                        : 'Bonus Shoppe'}
+                  </span>
                   <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
               )}
@@ -828,14 +1006,22 @@ export default function App() {
         activeHandRank={livePreview?.rank ?? null}
       />
 
-      {gameState.phase === 'gameover' && (
+      {gameState.phase === 'gameover' && !roomModalOpen && (
         <GameOverModal
           state={gameState}
           bestStats={bestStats}
           onRestart={() => handleStartNewRun()}
-          onTitle={() => setGameState(createInitialTitleState())}
+          onOpenRoom={() => setRoomModalOpen(true)}
+          onTitle={() => setGameState(createInitialTitleState(matchConfig))}
         />
       )}
+
+      <RoomModal
+        open={roomModalOpen}
+        initialConfig={matchConfig}
+        onClose={() => setRoomModalOpen(false)}
+        onCreate={handleCreateRoom}
+      />
     </div>
   );
 }
